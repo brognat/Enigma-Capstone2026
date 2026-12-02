@@ -6,6 +6,7 @@ export default defineConfig({
     rollupOptions: {
       input: {
         main: resolve(import.meta.dirname, "index.html"),
+        game: resolve(import.meta.dirname, "Game.html"),
         complete: resolve(import.meta.dirname, "pages/complete.html"),
         climateChamber: resolve(
           import.meta.dirname,

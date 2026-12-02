@@ -17,6 +17,46 @@
 	overflow: hidden;
 }
 
+.game-page #game-root canvas {
+	position: absolute;
+	inset: 0;
+	display: block;
+}
+
+#hud,
+#climate-status,
+#scene-status,
+#room-error {
+	position: absolute;
+	z-index: 2;
+	margin: 0;
+	padding: 8px 12px;
+	color: var(--color-text);
+	background: rgba(0, 0, 0, 0.78);
+}
+
+#hud,
+#climate-status {
+	bottom: 20px;
+	left: 50%;
+	max-width: calc(100% - 24px);
+	border-radius: 6px;
+	text-align: center;
+	transform: translateX(-50%);
+}
+
+#hud {
+	white-space: pre-line;
+	pointer-events: none;
+}
+
+#scene-status,
+#room-error {
+	top: 100px;
+	left: 24px;
+	max-width: calc(100% - 48px);
+}
+
 .room-toolbar,
 .room-toolbar nav {
 	display: flex;
@@ -188,7 +228,7 @@
 }
 
 .game-page .robot-chat {
-	z-index: 10;
+	z-index: 12;
 }
 
 .game-page .robot-face {

@@ -42,5 +42,5 @@ setupForm.addEventListener("submit", (event) => {
   sessionStorage.setItem("user2Id", `"${user2Id}"`);
   sessionStorage.setItem("aiMode", aiMode);
 
-  window.location.assign("./src/rooms/Maze.html");
+  window.location.assign("./Game.html");
 });

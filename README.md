@@ -1,25 +1,28 @@
 # CSCapstone
 
-This is Enigma Escape Rooms, a collaborative problem solving.
+This is Enigma Escape Rooms, a collaborative problem solving escape experience for showing how humans collaborate with an A.I. assistant available
 
-On the game page, clicking the robot for the selected AI mode opens its chat
-panel and focuses a message box. Both Full AI and Collaborative A.I. support
-typing a draft; closing and reopening the panel preserves it until the page is
-reloaded. The Send button is disabled for this visual preview: messages are not
-sent, saved, or answered. Close the panel with its close button, the robot, or
-Escape. No robot is shown in No A.I. mode.
+On the game page, clicking the robot for the selected AI mode opens its
+full-height chat panel and focuses a message box. The message area scrolls
+when its content exceeds the standard space, and the welcome message appears
+beside a miniature robot. Closing and reopening the panel preserves it until the page is reloaded.
+Close the panel with its close button or Escape.
+No robot is shown in No A.I. mode.
 
-Open `Index.html` in a browser and select **Start** to open player setup.
-Enter a user ID and a positive whole-number age for each of the two players,
-then choose Full AI implementation, Collaborative A.I., or No A.I. implementation.
-**Confirm setup** validates the fields and opens `Game.html`, a blank game page
-with the placeholder "game goes on here". **Cancel** or Escape closes the menu
-without navigating.
+Run `npm run dev`, open the displayed address, and select **Start** to open
+player setup. Enter different numeric IDs for the two players and choose Full
+AI, Collaborative A.I., or No A.I. **Confirm setup** opens the maze on the
+shared `Game.html` page. **Cancel** or Escape closes the setup menu.
 
-This is a setup interface, not account authentication or a playable game.
-Player details and the AI selection are not saved or passed to the placeholder
-page. They are not sent to a server. The existing click logger is unchanged and
-is also included on the game page.
+
+- Maze: `Game.html`
+- Red — Climate Chamber: `Game.html?room=climate`
+- Yellow — Demolition Lab: `Game.html?room=demolition`
+- Blue — Resonance Lab: `Game.html?room=resonance`
+- Purple — River Crossing: `Game.html?room=river`
+
+In a challenge room, **Finish room** returns to the maze. In the maze it opens
+the completion page.
 
 ## Team Members
 - [Wander Brito Martinez](https://github.com/britomartinw) | Team Lead, Backend Lead, Technical Lead

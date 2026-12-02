@@ -44,6 +44,13 @@ companions.forEach((companion) => {
   companion.panel.querySelector(".robot-chat-message").textContent =
     greetings[selectedAiMode];
 
+  const avatar = document.createElement("span");
+  avatar.className = `robot-face robot-face--${selectedAiMode}`;
+  avatar.replaceChildren(
+    ...Array.from(companion.toggle.children, (child) => child.cloneNode(true)),
+  );
+  companion.panel.querySelector(".robot-chat-avatar").append(avatar);
+
   companion.toggle.addEventListener("click", () => {
     setChatOpen(companion, companion.panel.hidden);
   });

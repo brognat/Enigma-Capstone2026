@@ -99,9 +99,14 @@
           &times;
         </button>
       </header>
-      <p class="robot-chat-message" id="robot-chat-message">
-        Hi! I'm your A.I. game assistant, here to help you escape!
-      </p>
+      <div class="robot-chat-messages" role="log" aria-label="Conversation">
+        <div class="robot-chat-row robot-chat-row--assistant">
+          <p class="robot-chat-message" id="robot-chat-message">
+            Hi! I'm your A.I. game assistant, here to help you escape!
+          </p>
+          <span class="robot-chat-avatar" aria-hidden="true"></span>
+        </div>
+      </div>
       <label class="robot-chat-label" for="robot-chat-input"
         >Your message</label
       >
@@ -135,9 +140,14 @@
           &times;
         </button>
       </header>
-      <p class="robot-chat-message" id="collaborative-robot-chat-message">
-        Hi! I'm your A.I. collaborator, here to help you and your team escape!
-      </p>
+      <div class="robot-chat-messages" role="log" aria-label="Conversation">
+        <div class="robot-chat-row robot-chat-row--assistant">
+          <p class="robot-chat-message" id="collaborative-robot-chat-message">
+            Hi! I'm your A.I. collaborator, here to help you and your team escape!
+          </p>
+          <span class="robot-chat-avatar" aria-hidden="true"></span>
+        </div>
+      </div>
       <label class="robot-chat-label" for="collaborative-robot-chat-input"
         >Your message</label
       >
