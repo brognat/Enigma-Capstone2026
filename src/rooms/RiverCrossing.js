@@ -1,18 +1,23 @@
 import * as THREE from "three";
 import BaseRoom from "./BaseRoom.js";
+import { addOutdoorBackWall } from "./OutdoorBackWall.js";
+import { addOutdoorForest } from "./OutdoorForest.js";
+import UfoEscape from "./UfoEscape.js";
 
-const ROOM_W = 26;
-const ROOM_D = 16;
-const STREAM_D = 2;
+const ROOM_W = 36;
+const TERRAIN_W = 160;
+const BANK_D = 6;
+const STREAM_D = 5;
+const ROOM_D = 3 * BANK_D + 2 * STREAM_D;
+const STREAM_Z = (BANK_D + STREAM_D) / 2;
 const WALL_H = 5;
-const DOOR_W = 3;
-const DOOR_H = 4;
 const BACK_Z = -ROOM_D / 2;
 
 class RiverCrossing extends BaseRoom {
   constructor(canvasWidth, canvasHeight) {
     super(canvasWidth, canvasHeight);
     this.streams = [];
+    this.watermills = [];
     this.waterClock = new THREE.Clock();
     this.build();
   }
@@ -20,9 +25,9 @@ class RiverCrossing extends BaseRoom {
   build() {
     this.camera.fov = 55;
     this.camera.far = 200;
-    this.camera.position.set(0, 13, ROOM_D / 2 + 9);
+    this.camera.position.set(0, 22, ROOM_D / 2 + 15);
     this.camera.lookAt(0, 0, -3);
-    this.camera.zoom = 1.1;
+    this.camera.zoom = 1.25;
     this.camera.updateProjectionMatrix();
 
     this.scene.add(new THREE.HemisphereLight(0xdceeff, 0x746044, 0.9));
@@ -31,10 +36,10 @@ class RiverCrossing extends BaseRoom {
     sun.castShadow = true;
     sun.shadow.mapSize.set(2048, 2048);
     Object.assign(sun.shadow.camera, {
-      left: -18,
-      right: 18,
-      top: 18,
-      bottom: -18,
+      left: -26,
+      right: 26,
+      top: 26,
+      bottom: -26,
       near: 0.5,
       far: 60,
     });
@@ -83,9 +88,9 @@ class RiverCrossing extends BaseRoom {
       z,
       tileWidth,
       roughness,
-      geometry = new THREE.PlaneGeometry(ROOM_W, depth),
+      geometry = new THREE.PlaneGeometry(TERRAIN_W, depth),
     ) => {
-      const texture = tiledTexture(baseTexture, ROOM_W, depth, tileWidth);
+      const texture = tiledTexture(baseTexture, TERRAIN_W, depth, tileWidth);
       const tileDepth =
         (tileWidth * baseTexture.image.height) / baseTexture.image.width;
       texture.offset.y = (ROOM_D / 2 - z - depth / 2) / tileDepth;
@@ -150,7 +155,7 @@ class RiverCrossing extends BaseRoom {
     };
 
     const stream = (z, direction, phase) => {
-      const geometry = new THREE.PlaneGeometry(ROOM_W, STREAM_D, 156, 12);
+      const geometry = new THREE.PlaneGeometry(TERRAIN_W, STREAM_D, TERRAIN_W * 6, 30);
       const positions = geometry.attributes.position;
       positions.setUsage(THREE.DynamicDrawUsage);
       geometry.attributes.normal.setUsage(THREE.DynamicDrawUsage);
@@ -167,14 +172,28 @@ class RiverCrossing extends BaseRoom {
       this.streams.push({ mesh, direction, phase, flow, waterTileWidth, waterFlowSpeed });
     };
 
-    surface(grassTexture, 4, -6, 3, 0.95);
-    surface(grassTexture, 4, 0, 3, 0.95);
-    surface(grassTexture, 4, 6, 3, 0.95);
-    stream(-3, 1, 0);
-    stream(3, -1, 1.7);
+    surface(grassTexture, BANK_D, -(BANK_D + STREAM_D), 3, 0.95);
+    surface(grassTexture, BANK_D, 0, 3, 0.95);
+    surface(grassTexture, BANK_D, BANK_D + STREAM_D, 3, 0.95);
+    stream(-STREAM_Z, 1, 0);
+    stream(STREAM_Z, -1, 1.7);
 
     this.#buildDocks();
-    this.#buildBackWall(stoneTexture, tiledTexture);
+    this.#buildChallengeObjects();
+    const destination = this.scene.getObjectByName("third-island-jewel-pedestal");
+    this.escapeSequence = new UfoEscape(this.camera, destination.position);
+    this.scene.add(this.escapeSequence);
+    document.getElementById("game-root").addEventListener("keydown", (event) => {
+      if (event.code !== "Space" || event.repeat || event.target.tagName !== "CANVAS") return;
+      event.preventDefault();
+      this.startEscape();
+    });
+    addOutdoorForest(this.scene, ROOM_W, [-12.4, -10.1, -0.9, 0.9, 10.1, 12.4]);
+    addOutdoorBackWall(this.scene, stoneTexture, tiledTexture, {
+      roomWidth: ROOM_W,
+      wallHeight: WALL_H,
+      backZ: BACK_Z,
+    });
     const status = document.getElementById("scene-status");
     if (status) {
       status.hidden = true;
@@ -208,11 +227,14 @@ class RiverCrossing extends BaseRoom {
     const supportGeometry = new THREE.BoxGeometry(0.14, 0.16, 1.35);
     const legGeometry = new THREE.CylinderGeometry(0.11, 0.11, 0.8, 12);
 
-    for (const streamZ of [-3, 3]) {
+    for (const { mesh: stream, direction } of this.streams) {
+      const streamZ = stream.position.z;
       for (const bank of [-1, 1]) {
+        const dockX = bank * direction *
+          (ROOM_W / 2 - slatGeometry.parameters.width / 2 - 0.5);
         const group = new THREE.Group();
         group.name = `dock-${streamZ}-${bank}`;
-        group.position.set(0, 0, streamZ + bank * 1.15);
+        group.position.set(dockX, 0, streamZ + bank * (STREAM_D / 2 + 0.15));
         const addPiece = (geometry, x, y, z) => {
           const mesh = new THREE.Mesh(geometry, dockWood);
           mesh.position.set(x, y, z);
@@ -234,148 +256,192 @@ class RiverCrossing extends BaseRoom {
     }
   }
 
-  #buildBackWall(stoneTexture, tiledTexture) {
-    const sideWidth = (ROOM_W - DOOR_W) / 2;
-    const addWall = (width, height, x, y) => {
-      const mesh = new THREE.Mesh(
-        new THREE.PlaneGeometry(width, height),
-        new THREE.MeshStandardMaterial({
-          map: tiledTexture(stoneTexture, width, height, 2.5),
-          roughness: 0.9,
-          side: THREE.DoubleSide,
-        }),
-      );
-      mesh.position.set(x, y, BACK_Z);
-      mesh.castShadow = true;
-      mesh.receiveShadow = true;
-      this.scene.add(mesh);
+  #buildChallengeObjects() {
+    const wood = new THREE.MeshStandardMaterial({ color: 0xb47c43, roughness: 0.9 });
+    const bark = new THREE.MeshStandardMaterial({ color: 0x684329, roughness: 1 });
+    const foam = new THREE.MeshStandardMaterial({ color: 0xe7eee4, roughness: 1 });
+    const metal = new THREE.MeshStandardMaterial({
+      color: 0x8997a3, metalness: 0.7, roughness: 0.35,
+    });
+    const rope = new THREE.MeshStandardMaterial({ color: 0xd6b57a, roughness: 1 });
+    const stone = new THREE.MeshStandardMaterial({ color: 0x59636a, roughness: 0.9 });
+    const ruby = new THREE.MeshStandardMaterial({
+      color: 0xc50920, emissive: 0xff0715, emissiveIntensity: 1.6,
+      metalness: 0.15, roughness: 0.2, flatShading: true,
+    });
+    const group = (name, x, z) => {
+      const object = new THREE.Group();
+      object.name = name;
+      object.position.set(x, 0, z);
+      this.scene.add(object);
+      return object;
     };
-    addWall(sideWidth, WALL_H, -(DOOR_W + sideWidth) / 2, WALL_H / 2);
-    addWall(sideWidth, WALL_H, (DOOR_W + sideWidth) / 2, WALL_H / 2);
-    addWall(DOOR_W, WALL_H - DOOR_H, 0, (WALL_H + DOOR_H) / 2);
+    const mesh = (parent, geometry, material, x, y, z) => {
+      const object = new THREE.Mesh(geometry, material);
+      object.position.set(x, y, z);
+      object.castShadow = true;
+      object.receiveShadow = true;
+      parent.add(object);
+      return object;
+    };
+    const box = (parent, w, h, d, material, x, y, z) =>
+      mesh(parent, new THREE.BoxGeometry(w, h, d), material, x, y, z);
 
-    const roofDepth = 4;
-    const roofThickness = 0.2;
-    const roofAngle = 0.12;
-    const roofWidth = ROOM_W + 0.4;
-    const roofCenterZ = BACK_Z - roofDepth / 2;
-    const roofCenterY =
-      WALL_H -
-      roofThickness / 2 +
-      (roofDepth / 2) * Math.sin(roofAngle);
-    const roofMaterial = new THREE.MeshStandardMaterial({
-      map: tiledTexture(stoneTexture, roofWidth, roofDepth, 2.5),
-      roughness: 0.9,
-      side: THREE.DoubleSide,
-    });
-    const roof = new THREE.Mesh(
-      new THREE.BoxGeometry(roofWidth, roofThickness, roofDepth),
-      roofMaterial,
-    );
-    roof.position.set(0, roofCenterY, roofCenterZ);
-    roof.rotation.x = roofAngle;
-    roof.castShadow = true;
-    roof.receiveShadow = true;
-    this.scene.add(roof);
-
-    const roofLipHeight = 0.35;
-    const roofLipDepth = 0.25;
-    const roofLipMaterial = new THREE.MeshStandardMaterial({
-      map: tiledTexture(stoneTexture, roofWidth, roofLipHeight, 2.5),
-      roughness: 0.9,
-    });
-    const frontLip = new THREE.Mesh(
-      new THREE.BoxGeometry(roofWidth, roofLipHeight, roofLipDepth),
-      roofLipMaterial,
-    );
-    frontLip.position.set(
-      0,
-      WALL_H + roofLipHeight / 2,
-      BACK_Z - roofLipDepth / 2,
-    );
-    frontLip.castShadow = true;
-    frontLip.receiveShadow = true;
-    this.scene.add(frontLip);
-
-    for (const x of [
-      -roofWidth / 2 + roofLipDepth / 2,
-      roofWidth / 2 - roofLipDepth / 2,
+    const logs = group("raft-material-logs", 0, 0);
+    for (const [x, z, angle] of [
+      [-11, -1, -0.5], [-7, 0.7, 0.6], [-3, -0.6, -0.3],
+      [3, 0.9, 0.5], [7, -0.9, -0.7], [11, 0.7, 0.3],
     ]) {
-      const sideLip = new THREE.Mesh(
-        new THREE.BoxGeometry(roofLipDepth, roofLipHeight, roofDepth),
-        new THREE.MeshStandardMaterial({
-          map: tiledTexture(stoneTexture, roofLipDepth, roofDepth, 2.5),
-          roughness: 0.9,
-        }),
-      );
-      sideLip.position.set(
-        x,
-        roofCenterY + roofThickness / 2 + roofLipHeight / 2,
-        roofCenterZ,
-      );
-      sideLip.rotation.x = roofAngle;
-      sideLip.castShadow = true;
-      sideLip.receiveShadow = true;
-      this.scene.add(sideLip);
+      const log = mesh(logs, new THREE.CylinderGeometry(0.16, 0.18, 1.7, 16),
+        [bark, wood, wood], x, 0.18, z);
+      log.rotation.set(Math.PI / 2, 0, angle);
     }
 
-    const wood = new THREE.MeshStandardMaterial({
-      color: 0x654229,
-      roughness: 0.85,
-    });
-    const frame = new THREE.MeshStandardMaterial({
-      color: 0x34251a,
-      roughness: 0.9,
-    });
-    const brass = new THREE.MeshStandardMaterial({
-      color: 0xc58b36,
-      metalness: 0.65,
-      roughness: 0.35,
-    });
-    const doorPiece = (width, height, depth, x, y, z, material) => {
-      const mesh = new THREE.Mesh(
-        new THREE.BoxGeometry(width, height, depth),
-        material,
-      );
-      mesh.position.set(x, y, z);
-      mesh.castShadow = true;
-      mesh.receiveShadow = true;
-      this.scene.add(mesh);
-    };
-    doorPiece(DOOR_W, DOOR_H, 0.16, 0, DOOR_H / 2, BACK_Z, frame);
-    for (let i = 0; i < 6; i++) {
-      doorPiece(
-        0.48,
-        DOOR_H - 0.12,
-        0.12,
-        -1.25 + i * 0.5,
-        DOOR_H / 2,
-        BACK_Z + 0.1,
-        wood,
-      );
+    const planks = group("raft-material-planks", -14, BACK_Z + 1.1);
+    for (let layer = 0; layer < 3; layer++) {
+      for (let i = 0; i < 4; i++) {
+        box(planks, 0.45, 0.16, 2.8, wood,
+          (i - 1.5) * 0.5 + (layer % 2) * 0.12, 0.08 + layer * 0.16, 0);
+      }
     }
-    doorPiece(0.2, DOOR_H, 0.3, -DOOR_W / 2, DOOR_H / 2, BACK_Z + 0.1, frame);
-    doorPiece(0.2, DOOR_H, 0.3, DOOR_W / 2, DOOR_H / 2, BACK_Z + 0.1, frame);
-    doorPiece(
-      DOOR_W + 0.2,
-      0.2,
-      0.3,
-      0,
-      DOOR_H - 0.1,
-      BACK_Z + 0.1,
-      frame,
-    );
-    const handle = new THREE.Mesh(
-      new THREE.SphereGeometry(0.1, 16, 8),
-      brass,
-    );
-    handle.position.set(1, 1.8, BACK_Z + 0.25);
-    handle.castShadow = true;
-    handle.receiveShadow = true;
-    this.scene.add(handle);
+
+    const foamBlocks = group("raft-material-foam", -11.4, BACK_Z + 1.1);
+    for (let i = 0; i < 3; i++) {
+      box(foamBlocks, 2.2, 0.35, 0.7, foam, 0, 0.175, (i - 1) * 0.8);
+    }
+    box(foamBlocks, 2.2, 0.35, 0.7, foam, 0, 0.525, 0);
+
+    const metalSheets = group("raft-material-metal", -8.8, BACK_Z + 1.1);
+    for (let i = 0; i < 4; i++) {
+      box(metalSheets, 2.2, 0.09, 2.6, metal, i * 0.08, 0.045 + i * 0.11, 0);
+    }
+
+    const lashings = group("raft-rope-coils", -6.7, BACK_Z + 1.1);
+    for (let i = 0; i < 4; i++) {
+      const coil = mesh(lashings, new THREE.TorusGeometry(0.26 + i * 0.1, 0.055, 8, 32),
+        rope, 0, 0.07, 0);
+      coil.rotation.x = -Math.PI / 2;
+    }
+    for (const supply of [planks, foamBlocks, metalSheets, lashings]) {
+      supply.scale.setScalar(0.65);
+    }
+
+    const workbench = group("raft-workbench", -3.8, BACK_Z + 1.2);
+    for (let i = 0; i < 5; i++) {
+      box(workbench, 3.4, 0.18, 0.3, wood, 0, 1.34, (i - 2) * 0.31);
+    }
+    for (const x of [-1.45, 1.45]) {
+      for (const z of [-0.6, 0.6]) {
+        box(workbench, 0.18, 1.25, 0.18, bark, x, 0.625, z);
+      }
+    }
+    box(workbench, 3, 0.12, 1.2, wood, 0, 0.35, 0);
+    box(workbench, 3.1, 0.18, 0.12, bark, 0, 0.85, -0.6);
+    box(workbench, 0.1, 0.07, 0.65, wood, -0.65, 1.465, 0.3);
+    box(workbench, 0.4, 0.16, 0.18, metal, -0.65, 1.51, -0.02);
+
+    const rimShape = new THREE.Shape();
+    rimShape.absarc(0, 0, 2.04, 0, Math.PI * 2, false);
+    const rimHole = new THREE.Path();
+    rimHole.absarc(0, 0, 1.76, 0, Math.PI * 2, true);
+    rimShape.holes.push(rimHole);
+    const rimGeometry = new THREE.ExtrudeGeometry(rimShape, {
+      depth: 0.16, bevelEnabled: false, curveSegments: 64,
+    });
+
+    for (const { mesh: stream, direction } of this.streams) {
+      const mill = group(`watermill-${stream.position.z < 0 ? "upper" : "lower"}`,
+        -(ROOM_W / 2 + 2.5) * direction, stream.position.z);
+      for (const z of [-(STREAM_D / 2 + 0.4), STREAM_D / 2 + 0.4]) {
+        box(mill, 0.32, 2.6, 0.32, bark, 0, 1.15, z);
+        box(mill, 1.5, 0.18, 0.45, wood, 0, 0.09, z);
+      }
+      const wheel = new THREE.Group();
+      wheel.name = `${mill.name}-wheel`;
+      wheel.position.y = 1.8;
+      mill.add(wheel);
+      for (const z of [-STREAM_D / 2, STREAM_D / 2]) {
+        mesh(wheel, rimGeometry, bark, 0, 0, z - 0.08);
+        for (let i = 0; i < 2; i++) {
+          const spoke = box(wheel, 3.8, 0.18, 0.16, wood, 0, 0, z);
+          spoke.rotation.z = i * Math.PI / 2;
+        }
+      }
+      for (let i = 0; i < 16; i++) {
+        const angle = i * Math.PI / 8;
+        const paddle = box(wheel, 0.16, 0.65, STREAM_D + 0.16, wood,
+          1.9 * Math.cos(angle), 1.9 * Math.sin(angle), 0);
+        paddle.rotation.z = angle + direction * Math.PI / 12;
+      }
+      const axle = mesh(mill, new THREE.CylinderGeometry(0.18, 0.18, STREAM_D + 1.4, 16),
+        metal, 0, 1.8, 0);
+      axle.rotation.x = Math.PI / 2;
+      this.watermills.push({ wheel, direction });
+    }
+
+    const artifact = group("jewel-pedestal", ROOM_W / 4, BACK_Z + 0.8);
+    box(artifact, 1.6, 0.18, 1.6, stone, 0, 0.09, 0);
+    box(artifact, 1.15, 1.14, 1.15, stone, 0, 0.75, 0);
+    box(artifact, 1.6, 0.18, 1.6, stone, 0, 1.41, 0);
+    const jewel = mesh(artifact, new THREE.OctahedronGeometry(0.48),
+      ruby, 0, 2.1, 0);
+    jewel.name = "artifact-jewel";
+    jewel.scale.y = 1.25;
+    const glow = new THREE.PointLight(0xff1025, 10, 9, 2);
+    glow.name = "jewel-red-glow";
+    jewel.add(glow);
+
+    const lamp = new THREE.Group();
+    lamp.name = "pedestal-wall-lamp";
+    lamp.position.set(0, 3.7, -0.65);
+    artifact.add(lamp);
+    box(lamp, 0.9, 1, 0.18, metal, 0, 0, 0);
+    const lens = mesh(lamp, new THREE.SphereGeometry(0.3, 24, 16),
+      ruby, 0, 0, 0.16);
+    lens.scale.z = 0.5;
+    const lampLight = new THREE.PointLight(0xff1025, 2, 5, 2);
+    lampLight.name = "wall-lamp-red-light";
+    lampLight.position.z = 0.4;
+    lamp.add(lampLight);
+
+    // The destination stays unlit until gem-placement mechanics are added.
+    const destination = group("third-island-jewel-pedestal", 0, BANK_D + STREAM_D);
+    box(destination, 1.6, 0.18, 1.6, stone, 0, 0.09, 0);
+    box(destination, 1.15, 1.14, 1.15, stone, 0, 0.75, 0);
+    box(destination, 1.6, 0.18, 1.6, stone, 0, 1.41, 0);
+    const indicatorMaterial = new THREE.MeshStandardMaterial({
+      color: 0x53141a, emissive: 0xff1025, emissiveIntensity: 0,
+      roughness: 0.25,
+    });
+    box(destination, 0.64, 0.56, 0.12, metal, 0, 0.85, 0.62);
+    const indicator = mesh(destination, new THREE.SphereGeometry(0.2, 20, 12),
+      indicatorMaterial, 0, 0.85, 0.74);
+    indicator.name = "third-island-gem-indicator";
+    indicator.scale.z = 0.5;
+    const destinationLight = new THREE.PointLight(0xff1025, 0, 7, 2);
+    destinationLight.name = "third-island-gem-light";
+    destinationLight.position.set(0, 0.85, 0.9);
+    destination.add(destinationLight);
+
+    const wirePoints = [
+      [0.58, 0.85, 0], [0.95, 0.85, 0], [0.95, 0.85, -0.7],
+      [0.95, 3.7, -0.7], [0, 3.7, -0.7],
+    ].map(([x, y, z]) => new THREE.Vector3(x, y, z));
+    const wirePath = new THREE.CurvePath();
+    for (let i = 1; i < wirePoints.length; i++) {
+      wirePath.add(new THREE.LineCurve3(wirePoints[i - 1], wirePoints[i]));
+    }
+    const wire = mesh(artifact, new THREE.TubeGeometry(wirePath, 64, 0.04, 8, false),
+      new THREE.MeshStandardMaterial({ color: 0x24262a, roughness: 0.8 }),
+      0, 0, 0);
+    wire.name = "pedestal-wall-lamp-wire";
   }
 
   setUpPlayers() {}
+
+  startEscape() {
+    return this.escapeSequence ? this.escapeSequence.start() : false;
+  }
 
   enablePhysics(physicsEngine) {
     this.physicsEngine = physicsEngine;
@@ -385,7 +451,12 @@ class RiverCrossing extends BaseRoom {
 
   animate() {
     const waterTime = Math.min(this.waterClock.getDelta(), 0.05);
+    this.escapeSequence?.update(waterTime);
     this.waterElapsed = (this.waterElapsed || 0) + waterTime;
+
+    for (const { wheel, direction } of this.watermills) {
+      wheel.rotation.z = direction * this.waterElapsed * 0.6;
+    }
 
     for (const { mesh, direction, phase, flow, waterTileWidth, waterFlowSpeed } of this.streams) {
       const distance = direction * waterFlowSpeed * this.waterElapsed;

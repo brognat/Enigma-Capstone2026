@@ -1,18 +1,18 @@
 import * as THREE from "three";
 import BaseRoom from "./BaseRoom";
+import { addOutdoorBackWall } from "./OutdoorBackWall.js";
+import { addOutdoorForest } from "./OutdoorForest.js";
 
 const ROOM_W = 26;
 const ROOM_D = 16;
-const WALL_H = 6;
+const WALL_H = 5;
 const BACK_Z = -ROOM_D / 2;
 const TILE_W = 2.5;
-
-const v = (x, y, z) => new THREE.Vector3(x, y, z);
+const TEMPERATURE_CYCLE_SECONDS = 120;
 
 class ClimateChamber extends BaseRoom {
   constructor(canvasWidth, canvasHeight) {
     super(canvasWidth, canvasHeight);
-    this.stoneSurfaces = [];
     this.build();
   }
 
@@ -23,192 +23,454 @@ class ClimateChamber extends BaseRoom {
     this.camera.lookAt(0, 0, -3);
     this.camera.updateProjectionMatrix();
 
-    this.scene.background = new THREE.Color(0x17221e);
-    this.scene.add(new THREE.HemisphereLight(0xe4f6e8, 0x493c30, 1.15));
-    const sun = new THREE.DirectionalLight(0xfff0cf, 2.2);
-    sun.position.set(-7, 15, 8);
+    this.scene.background = new THREE.Color(0xd9e9df);
+    this.scene.add(new THREE.HemisphereLight(0xfff5dc, 0x685039, 0.75));
+    const sun = new THREE.DirectionalLight(0xffdf9a, 4.5);
+    sun.position.set(-10, 18, 8);
+    sun.castShadow = true;
+    sun.shadow.mapSize.set(2048, 2048);
+    Object.assign(sun.shadow.camera, {
+      left: -22, right: 22, top: 22, bottom: -22, near: 0.5, far: 70,
+    });
+    sun.shadow.normalBias = 0.025;
+    sun.shadow.bias = -0.0001;
     this.scene.add(sun);
 
-    this.warmLight = new THREE.PointLight(0xff9a52, 48, 13);
-    this.warmLight.position.set(-2.2, 3.4, -1.5);
-    this.scene.add(this.warmLight);
-
-    this.coolLight = new THREE.PointLight(0x6fdcff, 42, 13);
-    this.coolLight.position.set(2.2, 3.4, -1.5);
-    this.scene.add(this.coolLight);
-
-    this.simulatorLight = new THREE.PointLight(0x9cff73, 24, 10);
-    this.simulatorLight.position.set(0, 4.5, BACK_Z + 0.8);
-    this.scene.add(this.simulatorLight);
-
-    this.#buildRoom();
-    this.#loadStoneTextures();
+    this.#buildFloor();
+    this.#buildGlassWalls();
+    addOutdoorForest(this.scene, ROOM_W, [-6, -3, 0, 3, 6]);
+    this.#buildPlanters();
+    this.#buildVictor();
+    this.#buildMaterialPiles();
+    this.#buildTemperatureDisplay();
+    this.#loadTextures();
   }
 
-  #stoneMaterial(width, height, type = "wall") {
-    const material = new THREE.MeshStandardMaterial({
-      color: 0x555555,
-      roughness: 0.9,
-      side: THREE.DoubleSide,
-    });
-    this.stoneSurfaces.push({ material, width, height, type });
-    return material;
-  }
-
-  #plane(width, height, position, rotY = 0, rotX = 0, type = "wall") {
-    const mesh = new THREE.Mesh(
-      new THREE.PlaneGeometry(width, height),
-      this.#stoneMaterial(width, height, type),
+  #buildFloor() {
+    const floor = new THREE.Mesh(
+      new THREE.PlaneGeometry(ROOM_W, ROOM_D),
+      new THREE.MeshStandardMaterial({ color: 0xb9ac91, roughness: 0.95 }),
     );
-    mesh.position.copy(position);
-    mesh.rotation.set(rotX, rotY, 0);
-    this.scene.add(mesh);
-    return mesh;
-  }
-
-  #box(width, height, depth, position, material) {
-    const mesh = new THREE.Mesh(
-      new THREE.BoxGeometry(width, height, depth),
-      material,
-    );
-    mesh.position.copy(position);
-    this.scene.add(mesh);
-    return mesh;
-  }
-
-  #boxMaterial(color, options = {}) {
-    return new THREE.MeshStandardMaterial({
-      color,
-      roughness: 0.68,
-      ...options,
-    });
-  }
-
-  #buildRoom() {
-    this.#plane(ROOM_W, ROOM_D, v(0, 0, 0), 0, -Math.PI / 2, "floor");
-    this.#plane(ROOM_D, WALL_H, v(-ROOM_W / 2, WALL_H / 2, 0), Math.PI / 2);
-    this.#plane(ROOM_D, WALL_H, v(ROOM_W / 2, WALL_H / 2, 0), -Math.PI / 2);
-
-    const exitWidth = 3.5;
-    const sideWidth = (ROOM_W - exitWidth) / 2;
-    this.#plane(
-      sideWidth,
-      WALL_H,
-      v(-(exitWidth + sideWidth) / 2, WALL_H / 2, BACK_Z),
-    );
-    this.#plane(
-      sideWidth,
-      WALL_H,
-      v((exitWidth + sideWidth) / 2, WALL_H / 2, BACK_Z),
-    );
-    this.#plane(
-      exitWidth,
-      WALL_H - 4.2,
-      v(0, 4.2 + (WALL_H - 4.2) / 2, BACK_Z),
-    );
-
-    const labelCanvas = document.createElement("canvas");
-    labelCanvas.width = 512;
-    labelCanvas.height = 192;
-    const context = labelCanvas.getContext("2d");
-    if (!context) {
-      throw new Error("Unable to create a climate chamber label.");
+    floor.name = "greenhouse-floor";
+    floor.rotation.x = -Math.PI / 2;
+    floor.receiveShadow = true;
+    this.scene.add(floor);
+    const border = 8;
+    const outerWidth = ROOM_W + border * 2;
+    this.grassSurfaces = [];
+    for (const [width, depth, x, z] of [
+      [border, ROOM_D, -(ROOM_W + border) / 2, 0],
+      [border, ROOM_D, (ROOM_W + border) / 2, 0],
+      [outerWidth, border, 0, BACK_Z - border / 2],
+      [outerWidth, border, 0, ROOM_D / 2 + border / 2],
+    ]) {
+      const material = new THREE.MeshStandardMaterial({
+        color: 0x68845b,
+        roughness: 0.95,
+      });
+      const grass = new THREE.Mesh(new THREE.PlaneGeometry(width, depth), material);
+      grass.name = "outside-grass";
+      grass.rotation.x = -Math.PI / 2;
+      grass.position.set(x, -0.02, z);
+      grass.receiveShadow = true;
+      this.scene.add(grass);
+      this.grassSurfaces.push({ material, width, depth });
     }
-    context.fillStyle = "#182321";
-    context.fillRect(0, 0, labelCanvas.width, labelCanvas.height);
-    context.fillStyle = "#9cff73";
-    context.fillRect(0, 0, 12, labelCanvas.height);
-    context.fillStyle = "#f4f4e9";
-    context.font = "bold 30px sans-serif";
-    context.fillText("CLIMATE CONTROL", 34, 72);
-    context.font = "24px sans-serif";
-    context.fillStyle = "#c5d5cd";
-    context.fillText("22.0 C  |  STABLE", 34, 132);
-
-    const labelTexture = new THREE.CanvasTexture(labelCanvas);
-    labelTexture.colorSpace = THREE.SRGBColorSpace;
-    const simulator = new THREE.Mesh(
-      new THREE.PlaneGeometry(3.2, 1.5),
-      new THREE.MeshBasicMaterial({ map: labelTexture }),
-    );
-    simulator.position.set(0, 4.15, BACK_Z + 0.065);
-    this.scene.add(simulator);
-    this.#box(
-      3.55,
-      1.78,
-      0.22,
-      v(0, 4.15, BACK_Z + 0.18),
-      this.#boxMaterial(0x263638, { metalness: 0.5, roughness: 0.35 }),
-    );
-
-    for (const x of [-2.4, 2.4]) {
-      const dial = new THREE.Mesh(
-        new THREE.CylinderGeometry(0.28, 0.28, 0.12, 32),
-        this.#boxMaterial(x < 0 ? 0xf49b53 : 0x64d8f0, { metalness: 0.45 }),
-      );
-      dial.rotation.x = Math.PI / 2;
-      dial.position.set(x, 4.15, BACK_Z + 0.12);
-      this.scene.add(dial);
-    }
-
-    const ventMaterial = this.#boxMaterial(0x71817d, {
-      metalness: 0.55,
-      roughness: 0.42,
-    });
-    for (let i = 0; i < 7; i++) {
-      this.#box(0.12, 0.62, 0.08, v(-0.45 + i * 0.15, 5.35, BACK_Z + 0.08), ventMaterial);
-    }
-
-    const wood = this.#boxMaterial(0x654229, { roughness: 0.85 });
-    const doorFrame = this.#boxMaterial(0x34251a, { roughness: 0.9 });
-    this.#box(exitWidth + 0.2, 4.25, 0.16, v(0, 2.1, BACK_Z + 0.18), doorFrame);
-    for (let i = 0; i < 7; i++) {
-      this.#box(0.43, 4.08, 0.12, v(-1.3 + i * 0.43, 2.05, BACK_Z + 0.28), wood);
-    }
-    const handle = new THREE.Mesh(
-      new THREE.SphereGeometry(0.1, 16, 12),
-      this.#boxMaterial(0xc58b36, { metalness: 0.65, roughness: 0.35 }),
-    );
-    handle.position.set(1, 2, BACK_Z + 0.4);
-    this.scene.add(handle);
   }
 
-  #applyStoneTexture(baseTexture, surfaceType) {
-    baseTexture.colorSpace = THREE.SRGBColorSpace;
-    for (const { material, width, height, type } of this.stoneSurfaces) {
-      if (type !== surfaceType) {
-        continue;
+  #buildPlanters() {
+    const timber = new THREE.MeshStandardMaterial({ color: 0x785034, roughness: 0.95 });
+    const soil = new THREE.MeshStandardMaterial({ color: 0x3e291b, roughness: 1 });
+    const leafMaterial = new THREE.MeshStandardMaterial({ color: 0x477b32, roughness: 0.9 });
+    const terracotta = new THREE.MeshStandardMaterial({ color: 0xad5d3c, roughness: 0.95 });
+    const leafGeometry = new THREE.SphereGeometry(1, 10, 8);
+    const addPlant = (group, x, y, z) => {
+      for (const side of [-1, 1]) {
+        const leaf = new THREE.Mesh(leafGeometry, leafMaterial);
+        leaf.scale.set(0.12, 0.36, 0.1);
+        leaf.position.set(x + side * 0.12, y + 0.24, z);
+        leaf.rotation.z = side * -0.5;
+        leaf.castShadow = true;
+        group.add(leaf);
       }
-      const texture = baseTexture.clone();
-      texture.wrapS = texture.wrapT = THREE.RepeatWrapping;
-      const tileHeight =
-        (TILE_W * baseTexture.image.height) / baseTexture.image.width;
-      texture.repeat.set(width / TILE_W, height / tileHeight);
-      material.map = texture;
-      material.color.set(0xffffff);
-      material.needsUpdate = true;
+    };
+
+    for (const x of [-11.6, 11.6]) {
+      for (const z of [-4.6, 0, 4.6]) {
+        const bed = new THREE.Group();
+        bed.name = "soil-planter";
+        bed.position.set(x, 0, z);
+        const addBox = (width, height, depth, px, py, pz, material) => {
+          const mesh = new THREE.Mesh(new THREE.BoxGeometry(width, height, depth), material);
+          mesh.position.set(px, py, pz);
+          mesh.castShadow = true;
+          mesh.receiveShadow = true;
+          bed.add(mesh);
+        };
+        addBox(1.55, 0.3, 3.2, 0, 0.15, 0, soil);
+        for (const side of [-1, 1]) {
+          addBox(0.12, 0.45, 3.4, side * 0.83, 0.225, 0, timber);
+          addBox(1.78, 0.45, 0.12, 0, 0.225, side * 1.64, timber);
+        }
+        for (const plantZ of [-1, 0, 1]) {
+          addPlant(bed, -0.3, 0.3, plantZ);
+          addPlant(bed, 0.3, 0.3, plantZ + 0.2);
+        }
+        this.scene.add(bed);
+      }
+    }
+
+    for (const x of [-9, -4.5, 4.5, 9]) {
+      const pot = new THREE.Group();
+      pot.name = "terracotta-planter";
+      pot.position.set(x, 0, -6.7);
+      const body = new THREE.Mesh(
+        new THREE.CylinderGeometry(0.55, 0.38, 0.7, 20, 1, true),
+        terracotta,
+      );
+      body.position.y = 0.35;
+      body.material.side = THREE.DoubleSide;
+      body.castShadow = true;
+      body.receiveShadow = true;
+      pot.add(body);
+      const dirt = new THREE.Mesh(new THREE.CircleGeometry(0.51, 20), soil);
+      dirt.rotation.x = -Math.PI / 2;
+      dirt.position.y = 0.61;
+      dirt.receiveShadow = true;
+      pot.add(dirt);
+      addPlant(pot, 0, 0.61, 0);
+      this.scene.add(pot);
     }
   }
 
-  #loadStoneTextures() {
-    const textureLoader = new THREE.TextureLoader();
+  #buildGlassWalls() {
+    const textureSize = 128;
+    const pixels = new Uint8Array(textureSize * textureSize * 4);
+    for (let y = 0; y < textureSize; y++) {
+      for (let x = 0; x < textureSize; x++) {
+        const noise = Math.sin(x * 127.1 + y * 311.7) * 43758.5453;
+        const shade = 110 + Math.floor((noise - Math.floor(noise)) * 100);
+        pixels.set([shade, shade, shade, 255], (y * textureSize + x) * 4);
+      }
+    }
+    const frost = new THREE.DataTexture(pixels, textureSize, textureSize);
+    frost.wrapS = frost.wrapT = THREE.RepeatWrapping;
+    frost.repeat.set(3, 3);
+    frost.needsUpdate = true;
+
+    const glass = new THREE.MeshPhysicalMaterial({
+      color: 0xc6e3cb,
+      transmission: 0.85,
+      thickness: 0.12,
+      ior: 1.45,
+      attenuationColor: 0x8dbd97,
+      attenuationDistance: 4,
+      roughness: 0.32,
+      bumpMap: frost,
+      bumpScale: 0.014,
+      side: THREE.DoubleSide,
+      depthWrite: false,
+    });
+    const frame = new THREE.MeshStandardMaterial({
+      color: 0x738a7b,
+      metalness: 0.65,
+      roughness: 0.45,
+    });
+    const panelWidth = ROOM_D / 6;
+    const panelHeight = WALL_H / 2;
+    const panelGeometry = new THREE.PlaneGeometry(
+      panelWidth - 0.07,
+      panelHeight - 0.07,
+    );
+
+    for (const x of [-ROOM_W / 2, ROOM_W / 2]) {
+      const wall = new THREE.Group();
+      wall.position.x = x;
+      wall.rotation.y = x < 0 ? Math.PI / 2 : -Math.PI / 2;
+      for (let column = 0; column < 6; column++) {
+        for (let row = 0; row < 2; row++) {
+          const pane = new THREE.Mesh(panelGeometry, glass);
+          pane.name = "greenhouse-glass-panel";
+          pane.position.set(
+            -ROOM_D / 2 + (column + 0.5) * panelWidth,
+            (row + 0.5) * panelHeight,
+            0,
+          );
+          wall.add(pane);
+        }
+      }
+      const addFrame = (width, height, px, py) => {
+        const rail = new THREE.Mesh(new THREE.BoxGeometry(width, height, 0.08), frame);
+        rail.name = "greenhouse-panel-frame";
+        rail.position.set(px, py, 0);
+        rail.castShadow = true;
+        rail.receiveShadow = true;
+        wall.add(rail);
+      };
+      for (let column = 0; column <= 6; column++) {
+        addFrame(0.07, WALL_H, -ROOM_D / 2 + column * panelWidth, WALL_H / 2);
+      }
+      for (const y of [0.035, panelHeight, WALL_H - 0.035]) {
+        addFrame(ROOM_D, 0.07, 0, y);
+      }
+      this.scene.add(wall);
+    }
+  }
+
+  #buildVictor() {
+    const victor = new THREE.Group();
+    victor.name = "Victor";
+    victor.position.set(0, 0, -1);
+
+    const skin = new THREE.MeshStandardMaterial({ color: 0xc99168, roughness: 0.8 });
+    const shirt = new THREE.MeshStandardMaterial({ color: 0x4c8970, roughness: 0.85 });
+    const pants = new THREE.MeshStandardMaterial({ color: 0x394b60, roughness: 0.85 });
+    const shoes = new THREE.MeshStandardMaterial({ color: 0x302a25, roughness: 0.9 });
+    const addBox = (width, height, depth, y, material, x = 0) => {
+      const mesh = new THREE.Mesh(
+        new THREE.BoxGeometry(width, height, depth),
+        material,
+      );
+      mesh.position.set(x, y, 0);
+      mesh.castShadow = true;
+      mesh.receiveShadow = true;
+      victor.add(mesh);
+    };
+
+    addBox(0.55, 0.72, 0.32, 1.08, shirt);
+    addBox(0.2, 0.64, 0.22, 0.36, pants, -0.15);
+    addBox(0.2, 0.64, 0.22, 0.36, pants, 0.15);
+    addBox(0.24, 0.12, 0.32, 0.08, shoes, -0.15);
+    addBox(0.24, 0.12, 0.32, 0.08, shoes, 0.15);
+
+    const head = new THREE.Mesh(
+      new THREE.SphereGeometry(0.25, 20, 16),
+      skin.clone(),
+    );
+    head.name = "victor-head";
+    head.position.set(0, 1.62, 0);
+    head.castShadow = true;
+    victor.add(head);
+    this.victorHead = head;
+    this.victorSkinColor = skin.color.clone();
+    this.victorHeadLight = new THREE.PointLight(0x287dff, 0, 1.8, 2);
+    this.victorHeadLight.name = "victor-temperature-light";
+    this.victorHeadLight.position.set(0, 0.15, 0.35);
+    head.add(this.victorHeadLight);
+    this.#updateVictorHeadLight(30);
+
+    for (const x of [-0.38, 0.38]) {
+      const arm = new THREE.Mesh(
+        new THREE.CapsuleGeometry(0.09, 0.48, 4, 8),
+        shirt,
+      );
+      arm.position.set(x, 1.08, 0);
+      arm.rotation.z = x < 0 ? -0.15 : 0.15;
+      arm.castShadow = true;
+      victor.add(arm);
+
+      const hand = new THREE.Mesh(
+        new THREE.SphereGeometry(0.1, 12, 10),
+        skin,
+      );
+      hand.position.set(x * 1.1, 0.78, 0);
+      victor.add(hand);
+    }
+
+    this.scene.add(victor);
+  }
+
+  #updateVictorHeadLight(temperature) {
+    const cold = THREE.MathUtils.clamp((33 - temperature) / 3, 0, 1);
+    const hot = THREE.MathUtils.clamp((temperature - 38) / 2, 0, 1);
+    const strength = Math.max(cold, hot);
+    this.victorHeadLight.color.set(cold > 0 ? 0x287dff : 0xff3018);
+    this.victorHeadLight.intensity = strength * 1.2;
+    this.victorHeadLight.visible = strength > 0;
+    const material = this.victorHead.material;
+    material.color.copy(this.victorSkinColor).lerp(this.victorHeadLight.color, strength * (cold > 0 ? 0.85 : 0.65));
+    material.emissive.copy(this.victorHeadLight.color);
+    material.emissiveIntensity = strength * 0.35;
+  }
+
+  #buildMaterialPiles() {
+    const reflectionCanvas = document.createElement("canvas");
+    reflectionCanvas.width = 128;
+    reflectionCanvas.height = 64;
+    const context = reflectionCanvas.getContext("2d");
+    if (!context) {
+      throw new Error("Unable to create the aluminum reflection texture.");
+    }
+    // A simple sky/ground reflection keeps polished metal from looking dark.
+    const gradient = context.createLinearGradient(0, 0, 0, 64);
+    gradient.addColorStop(0, "#c5e0f2");
+    gradient.addColorStop(0.4, "#ffffff");
+    gradient.addColorStop(0.5, "#dce5e8");
+    gradient.addColorStop(0.55, "#68776b");
+    gradient.addColorStop(1, "#b9ac91");
+    context.fillStyle = gradient;
+    context.fillRect(0, 0, 128, 64);
+    const reflection = new THREE.CanvasTexture(reflectionCanvas);
+    reflection.mapping = THREE.EquirectangularReflectionMapping;
+    reflection.colorSpace = THREE.SRGBColorSpace;
+    const aluminum = new THREE.MeshStandardMaterial({
+      color: 0xe3e9ee, metalness: 0.95, roughness: 0.12,
+      envMap: reflection, envMapIntensity: 1.1,
+    });
+    const tarp = new THREE.MeshStandardMaterial({
+      color: 0x25282b, roughness: 0.9,
+    });
+    const cloth = new THREE.MeshStandardMaterial({
+      color: 0xc4ab7b, roughness: 1,
+    });
+    const weave = new THREE.MeshStandardMaterial({
+      color: 0x8e7953, roughness: 1,
+    });
+    const addBox = (group, width, height, depth, material, x, y, z) => {
+      const mesh = new THREE.Mesh(new THREE.BoxGeometry(width, height, depth), material);
+      mesh.position.set(x, y, z);
+      mesh.castShadow = true;
+      mesh.receiveShadow = true;
+      group.add(mesh);
+      return mesh;
+    };
+    const createPile = (name, x) => {
+      const pile = new THREE.Group();
+      pile.name = name;
+      pile.position.set(x, 0, 2.5);
+      this.scene.add(pile);
+      return pile;
+    };
+
+    const panels = createPile("reflective-aluminum-panel-pile", -7);
+    for (let layer = 0; layer < 4; layer++) {
+      const sheet = new THREE.Group();
+      sheet.position.set(layer % 2 * 0.12, 0.05 + layer * 0.12, 0);
+      sheet.rotation.y = (layer % 2 === 0 ? -1 : 1) * 0.06;
+      panels.add(sheet);
+      addBox(sheet, 1.9, 0.04, 1.3, aluminum, 0, 0, 0);
+      for (let ridge = 0; ridge < 7; ridge++) {
+        addBox(sheet, 0.06, 0.05, 1.3, aluminum, (ridge - 3) * 0.26, 0.04, 0);
+      }
+    }
+
+    const tarps = createPile("black-tarp-roll-pile", -4.3);
+    const rollGeometry = new THREE.CylinderGeometry(0.22, 0.22, 1.8, 16);
+    const bandGeometry = new THREE.CylinderGeometry(0.23, 0.23, 0.08, 16);
+    for (const [y, z] of [[0.22, -0.46], [0.22, 0], [0.22, 0.46], [0.6, -0.23], [0.6, 0.23]]) {
+      const roll = new THREE.Mesh(rollGeometry, tarp);
+      roll.rotation.z = Math.PI / 2;
+      roll.position.set(0, y, z);
+      roll.castShadow = true;
+      roll.receiveShadow = true;
+      for (const offset of [-0.55, 0.55]) {
+        const band = new THREE.Mesh(bandGeometry, cloth);
+        band.position.y = offset;
+        band.castShadow = true;
+        roll.add(band);
+      }
+      tarps.add(roll);
+    }
+
+    const shadeCloth = createPile("woven-shade-cloth-pile", -1.6);
+    for (let layer = 0; layer < 3; layer++) {
+      const x = layer % 2 * 0.12;
+      const y = 0.07 + layer * 0.14;
+      addBox(shadeCloth, 1.7, 0.14, 1.2, cloth, x, y, 0);
+      for (let thread = 0; thread < 8; thread++) {
+        addBox(shadeCloth, 0.018, 0.008, 1.16, weave,
+          x - 0.73 + thread * 0.21, y + 0.074, 0);
+      }
+      for (let thread = 0; thread < 6; thread++) {
+        addBox(shadeCloth, 1.66, 0.008, 0.018, weave,
+          x, y + 0.078, -0.5 + thread * 0.2);
+      }
+    }
+  }
+
+  #buildTemperatureDisplay() {
+    const canvas = document.createElement("canvas");
+    canvas.width = 512;
+    canvas.height = 192;
+    const context = canvas.getContext("2d");
+    if (!context) {
+      throw new Error("Unable to create the temperature display.");
+    }
+    context.font = "bold 128px sans-serif";
+    context.textAlign = "center";
+    context.textBaseline = "middle";
+
+    const texture = new THREE.CanvasTexture(canvas);
+    texture.colorSpace = THREE.SRGBColorSpace;
+    this.temperatureDisplay = { context, texture, reading: null };
+    this.#updateTemperatureDisplay(30);
+    const display = new THREE.Mesh(
+      new THREE.PlaneGeometry(2.6, 1),
+      new THREE.MeshBasicMaterial({ map: texture, toneMapped: false }),
+    );
+    display.name = "temperature-display";
+    display.position.set(-7.2, 2.7, BACK_Z + 0.06);
+    this.scene.add(display);
+  }
+
+  #updateTemperatureDisplay(temperature) {
+    const reading = temperature.toFixed(1);
+    if (reading === this.temperatureDisplay.reading) {
+      return;
+    }
+    const { context, texture } = this.temperatureDisplay;
+    const { width, height } = context.canvas;
+    const progress = THREE.MathUtils.clamp((Number(reading) - 30) / 10, 0, 1);
+    context.fillStyle = "#182321";
+    context.fillRect(0, 0, width, height);
+    context.fillStyle = `hsl(${200 * (1 - progress)}, 100%, ${78 - 23 * progress}%)`;
+    context.fillText(`${reading}°F`, width / 2, height / 2);
+    texture.needsUpdate = true;
+    this.temperatureDisplay.reading = reading;
+  }
+
+  #loadTextures() {
+    const loader = new THREE.TextureLoader();
     Promise.all([
-      textureLoader.loadAsync("/textures/Stonewall.png"),
-      textureLoader.loadAsync("/textures/Stonewalls2.jpg"),
+      loader.loadAsync("/textures/Grass.png"),
+      loader.loadAsync("/textures/Stonewall.png"),
     ])
-      .then(([floorTexture, wallTexture]) => {
-        this.#applyStoneTexture(floorTexture, "floor");
-        this.#applyStoneTexture(wallTexture, "wall");
+      .then(([grassTexture, stoneTexture]) => {
+        const tileHeight =
+          (TILE_W * grassTexture.image.height) / grassTexture.image.width;
+        for (const { material, width, depth } of this.grassSurfaces) {
+          const texture = grassTexture.clone();
+          texture.colorSpace = THREE.SRGBColorSpace;
+          texture.wrapS = texture.wrapT = THREE.MirroredRepeatWrapping;
+          texture.repeat.set(width / TILE_W, depth / tileHeight);
+          texture.needsUpdate = true;
+          material.map = texture;
+          material.color.set(0xffffff);
+          material.needsUpdate = true;
+        }
+
+        const tiledTexture = (baseTexture, width, height, tileWidth) => {
+          const texture = baseTexture.clone();
+          texture.colorSpace = THREE.SRGBColorSpace;
+          texture.wrapS = texture.wrapT = THREE.RepeatWrapping;
+          const textureTileHeight =
+            (tileWidth * baseTexture.image.height) / baseTexture.image.width;
+          texture.repeat.set(width / tileWidth, height / textureTileHeight);
+          texture.needsUpdate = true;
+          return texture;
+        };
+        addOutdoorBackWall(this.scene, stoneTexture, tiledTexture, {
+          roomWidth: ROOM_W,
+          wallHeight: WALL_H,
+          backZ: BACK_Z,
+        });
       })
       .catch((error) => {
-        console.error(
-          "Unable to load the Climate Chamber stone textures:",
-          error,
-        );
+        console.error("Unable to load the Climate Chamber textures:", error);
         const status = document.getElementById("climate-status");
         if (status) {
           status.textContent =
-            "The chamber loaded without its stone textures. Check Stonewall.png and Stonewalls2.jpg.";
+            "The greenhouse loaded without its grass and stone textures. Check Grass.png and Stonewall.png.";
         }
       });
   }
@@ -221,10 +483,26 @@ class ClimateChamber extends BaseRoom {
     this.initInteractables();
   }
 
+  getAmbientTemperature(elapsed) {
+    const progress =
+      (1 - Math.cos((elapsed * Math.PI * 2) / TEMPERATURE_CYCLE_SECONDS)) / 2;
+    return 30 + 10 * progress;
+  }
+
+  getVictorTemperature(ambientTemperature) {
+    // Apply the selected outer and inner shelter materials here when implemented.
+    return ambientTemperature;
+  }
+
   animate(time) {
-    this.warmLight.intensity = 45 + 4 * Math.sin(time * 1.4);
-    this.coolLight.intensity = 39 + 4 * Math.sin(time * 1.1 + Math.PI);
-    this.simulatorLight.intensity = 22 + 2 * Math.sin(time * 1.8);
+    if (this.temperatureStartTime === undefined) {
+      this.temperatureStartTime = time;
+    }
+    const elapsed = time - this.temperatureStartTime;
+    const ambientTemperature = this.getAmbientTemperature(elapsed);
+    const victorTemperature = this.getVictorTemperature(ambientTemperature);
+    this.#updateTemperatureDisplay(victorTemperature);
+    this.#updateVictorHeadLight(victorTemperature);
   }
 }
 

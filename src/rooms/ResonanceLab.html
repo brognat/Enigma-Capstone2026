@@ -174,6 +174,7 @@
     <script type="module" src="../website/Assistant.js"></script>
     <script type="module">
       import * as THREE from "three";
+      import { addResonanceLabObjects } from "./ResonanceLabObjects.js";
 
       const ROOM_W = 20,
         ROOM_D = 16,
@@ -196,7 +197,7 @@
       renderer.domElement.setAttribute("role", "img");
       renderer.domElement.setAttribute(
         "aria-label",
-        "3D stone room with an upward-facing central speaker wired to frequency and amplitude displays with decorative knobs, and a glass pane at the hallway entrance",
+        "3D Resonance Lab with a central speaker, water tube and fill/drain valves for amplitude, a tuning string for frequency, and two player play pads behind the speaker. A glass analyzer sits left of the glass barrier and a last-sound analyzer sits right. The glass blocks the exit door; matching frequency and sufficient amplitude are both required. Static scene only.",
       );
 
       const scene = new THREE.Scene();
@@ -383,14 +384,14 @@
         context.fillStyle = "#06101a";
         context.fillRect(0, 0, canvas.width, canvas.height);
         context.fillStyle = color;
-        context.font = "bold 25px monospace";
+        context.font = "bold 32px monospace";
         context.fillText(title, 32, 54);
-        context.font = "bold 34px monospace";
-        context.fillText(reading, 32, 112);
+        context.font = "bold 24px monospace";
+        reading.forEach((line, index) => context.fillText(line, 32, 100 + index * 36));
 
         const left = 32,
           right = 480,
-          top = 155,
+          top = 185,
           bottom = 468;
         context.strokeStyle = "rgba(110, 180, 210, 0.2)";
         context.lineWidth = 1;
@@ -426,13 +427,14 @@
         const texture = new THREE.CanvasTexture(canvas);
         texture.colorSpace = THREE.SRGBColorSpace;
         const screen = new THREE.Mesh(
-          new THREE.PlaneGeometry(1.6, 1.6),
+          new THREE.PlaneGeometry(2.8, 2),
           new THREE.MeshBasicMaterial({ map: texture, toneMapped: false }),
         );
-        screen.position.set(x, 1.6, BACK_Z + 0.01);
+        screen.position.set(x, 2, BACK_Z + 0.01);
+        screen.name = x < 0 ? "glass-analyzer" : "sound-analyzer";
         scene.add(screen);
 
-        const knobX = x + 1.15;
+        const knobX = x + 1.85;
         const knobPlate = new THREE.Mesh(
           new THREE.BoxGeometry(0.55, 0.7, 0.08),
           speakerBodyMaterial,
@@ -456,8 +458,9 @@
         scene.add(indicator);
       }
 
-      addWaveDisplay(-6, "FREQUENCY", "440 Hz", "#55e6ff", 70);
-      addWaveDisplay(6, "AMPLITUDE", "70%", "#ffc66d", 125);
+      addWaveDisplay(-6, "GLASS ANALYZER", ["NO TEST YET", "RESPONSE: --"], "#55e6ff", 0);
+      addWaveDisplay(6, "SOUND ANALYZER", ["LAST SOUND", "FREQ: -- Hz  AMP: --"], "#ffc66d", 0);
+      addResonanceLabObjects(scene);
 
       function applyStoneTexture(baseTex, surfaceType) {
         baseTex.colorSpace = THREE.SRGBColorSpace;
@@ -493,11 +496,7 @@
           );
         });
 
-      function animate(time) {
-        const coneScale = 1 + 0.22 * Math.sin(time * 0.02);
-        speakerCone.scale.y = coneScale;
-        speakerCone.position.y = 0.29 + 0.1 * coneScale;
-        speakerCap.position.y = 0.29 + 0.2 * coneScale;
+      function animate() {
         renderer.render(scene, camera);
         requestAnimationFrame(animate);
       }

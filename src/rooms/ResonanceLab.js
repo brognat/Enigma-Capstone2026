@@ -2,6 +2,7 @@ import * as THREE from 'three';
 import Player from "../game/core/Player";
 import PlayerController from "../game/core/PlayerController";
 import BaseRoom from "./BaseRoom";
+import { addResonanceLabObjects } from "./ResonanceLabObjects.js";
 
 const ROOM_W = 20;
 const ROOM_D = 16;
@@ -31,6 +32,7 @@ class ResonanceLab extends BaseRoom {
         this.#setUpSpeaker();
         this.#setUpSpeakerWire();
         this.#setUpWaveDisplay();
+        addResonanceLabObjects(this.scene);
         this.setUpPlayers();
         this.#loadStoneTextures();
     }
@@ -164,8 +166,8 @@ class ResonanceLab extends BaseRoom {
     }
 
     #setUpWaveDisplay() {
-        this.#addWaveDisplay(-6, "FREQUENCY", "440 Hz", "#55e6ff", 70);
-        this.#addWaveDisplay(6, "AMPLITUDE", "70%", "#ffc66d", 125);
+        this.#addWaveDisplay(-6, "GLASS ANALYZER", ["NO TEST YET", "RESPONSE: --"], "#55e6ff", 0);
+        this.#addWaveDisplay(6, "SOUND ANALYZER", ["LAST SOUND", "FREQ: -- Hz  AMP: --"], "#ffc66d", 0);
     }
 
 
@@ -213,14 +215,14 @@ class ResonanceLab extends BaseRoom {
         context.fillStyle = "#06101a";
         context.fillRect(0, 0, canvas.width, canvas.height);
         context.fillStyle = color;
-        context.font = "bold 25px monospace";
+        context.font = "bold 32px monospace";
         context.fillText(title, 32, 54);
-        context.font = "bold 34px monospace";
-        context.fillText(reading, 32, 112);
+        context.font = "bold 24px monospace";
+        reading.forEach((line, index) => context.fillText(line, 32, 100 + index * 36));
 
         const left = 32,
             right = 480,
-            top = 155,
+            top = 185,
             bottom = 468;
         context.strokeStyle = "rgba(110, 180, 210, 0.2)";
         context.lineWidth = 1;
@@ -256,13 +258,14 @@ class ResonanceLab extends BaseRoom {
         const texture = new THREE.CanvasTexture(canvas);
         texture.colorSpace = THREE.SRGBColorSpace;
         const screen = new THREE.Mesh(
-            new THREE.PlaneGeometry(1.6, 1.6),
+            new THREE.PlaneGeometry(2.8, 2),
             new THREE.MeshBasicMaterial({ map: texture, toneMapped: false }),
         );
-        screen.position.set(x, 1.6, BACK_Z + 0.01);
+        screen.position.set(x, 2, BACK_Z + 0.01);
+        screen.name = x < 0 ? "glass-analyzer" : "sound-analyzer";
         this.scene.add(screen);
 
-        const knobX = x + 1.15;
+        const knobX = x + 1.85;
         const knobPlate = new THREE.Mesh(
             new THREE.BoxGeometry(0.55, 0.7, 0.08),
             this.speakerBodyMaterial,
@@ -335,12 +338,7 @@ class ResonanceLab extends BaseRoom {
         this.initInteractables();
     }
 
-    animate(time, inputs) {
-        const coneScale = 1 + 0.22 * Math.sin(time * 0.2);
-        this.speakerCone.scale.y = coneScale;
-        this.speakerCone.position.y = 0.29 + 0.1 * coneScale;
-        this.speakerCap.position.y = 0.29 + 0.2 * coneScale;
-    }
+    animate() {}
 }
 
 export default ResonanceLab;

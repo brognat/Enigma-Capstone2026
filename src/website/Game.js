@@ -19,9 +19,10 @@ const rooms = new Map([
     Room: ClimateChamber,
     title: "The Climate Chamber",
     label: "The Climate Chamber",
-    sceneLabel: "A stone climate chamber with an open floor, wall-mounted temperature simulator, and a back exit",
+    sceneLabel: "A sunlit greenhouse with soil planters along its glass walls, grass and trees outside, Victor, a color-changing temperature display, and a stone back building",
+    shadows: true,
     statusId: "climate-status",
-    status: "The chamber is sealed. Find a stable temperature to escape.",
+    status: "Victor is sensitive to the temperature. Keep him within his desired range of 30-36 F!",
   }],
   ["demolition", {
     Room: DemolitionLab,
@@ -41,6 +42,7 @@ const rooms = new Map([
   ["river", {
     Room: RiverCrossing,
     title: "Outdoor Room",
+    focusable: true,
     label: "Outdoor room with two streams",
     sceneLabel: "Grassy outdoor clearing with two water streams, four slatted wooden docks on round legs, and a stone back wall with a wooden door",
     statusId: "scene-status",
