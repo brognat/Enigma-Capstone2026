@@ -115,14 +115,15 @@ body::before {
 
 .robot-chat {
 	position: fixed;
-	right: clamp(16px, 3vw, 40px);
-	bottom: clamp(112px, 15vh, 150px);
+	top: 0;
+	right: 0;
+	bottom: 0;
 	z-index: 2;
-	width: min(340px, calc(100vw - 32px));
-	max-height: calc(100dvh - clamp(112px, 15vh, 150px) - 16px);
+	display: flex;
+	flex-direction: column;
+	width: min(340px, 100vw);
 	overflow-y: auto;
 	border: 1px solid rgba(240, 179, 94, 0.42);
-	border-radius: 10px;
 	padding: 16px;
 	background: var(--color-surface);
 	box-shadow: var(--shadow-heavy);
@@ -130,6 +131,7 @@ body::before {
 
 .robot-chat-header {
 	display: flex;
+	flex-shrink: 0;
 	align-items: center;
 	justify-content: space-between;
 	gap: 16px;
@@ -154,12 +156,56 @@ body::before {
 	place-items: center;
 }
 
-.robot-chat-message {
+.robot-chat-messages {
+	flex: 1 0 80px;
 	margin: 16px 0 0;
+	overflow-y: auto;
+}
+
+.robot-chat-row {
+	display: flex;
+	align-items: flex-end;
+	gap: 8px;
+	margin-bottom: 12px;
+}
+
+.robot-chat-row--assistant {
+	justify-content: flex-end;
+}
+
+.robot-chat-row--user {
+	justify-content: flex-start;
+}
+
+.robot-chat-message {
+	max-width: 80%;
+	margin: 0;
+	overflow-wrap: anywhere;
 	border-radius: 8px;
 	padding: 12px;
 	color: var(--color-text);
 	background: var(--color-surface-strong);
+}
+
+.robot-chat-row--user .robot-chat-message {
+	background: #544021;
+}
+
+.robot-chat-avatar {
+	position: relative;
+	flex: 0 0 48px;
+	height: 48px;
+}
+
+.robot-chat-avatar .robot-face {
+	position: absolute;
+	top: 0;
+	right: auto;
+	bottom: auto;
+	left: 0;
+	transform: scale(0.22);
+	transform-origin: top left;
+	pointer-events: none;
 }
 
 .robot-chat-label {
