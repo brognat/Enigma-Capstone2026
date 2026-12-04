@@ -38,8 +38,8 @@ setupForm.addEventListener("submit", (event) => {
     return;
   }
 
-  sessionStorage.setItem("user1Id", `"${user1Id}"`);
-  sessionStorage.setItem("user2Id", `"${user2Id}"`);
+  sessionStorage.setItem("user1Id", user1Id);
+  sessionStorage.setItem("user2Id", user2Id);
   sessionStorage.setItem("aiMode", aiMode);
 
   window.location.assign("../pages/game.html");
