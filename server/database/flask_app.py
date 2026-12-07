@@ -6,15 +6,6 @@ from flask import Flask, jsonify, request
 import enigma_db as db
 import redcap_sender as sender
 
-from pathlib import Path
-import sys
-
-PROJECT_ROOT = Path(__file__).resolve().parents[2]
-sys.path.insert(0, str(PROJECT_ROOT / "src"))
-
-from ai import enigma_rag_ai as ai
-
-
 app = Flask(__name__)
 db.init_db()
 
@@ -44,9 +35,7 @@ def _require_session():
 @app.post("/session/start")
 def session_start():
     def run(conn, b):
-        mode = db.MODE_ALIASES.get(b["ai_mode"], b["ai_mode"])
-        sid = db.start_session(conn, b["user1_id"], b["user2_id"], mode)
-        ai.start_session(sid, mode)
+        sid = db.start_session(conn, b["user1_id"], b["user2_id"], b["ai_mode"])
         state["session_id"] = sid
         return {"session_id": sid}
     return handle(run)
