@@ -219,7 +219,26 @@ def start_session(session_id, mode):
         "mode": mode,
         "rules": get_system_rules(mode) if mode != "none" else None,
         "history": [],
+        "room_name": None,
     }
+
+def set_active_room(session_id, room_name):
+    """Clear chat context only when the player enters a different room."""
+    session = SESSIONS.get(session_id)
+    if session is None:
+        raise ValueError(f"Unknown session {session_id!r}. Start it first.")
+
+    if not isinstance(room_name, str) or not room_name.strip():
+        raise ValueError("room_name must be a non-empty string")
+
+    room_name = room_name.strip()
+
+    if session["room_name"] == room_name:
+        return False
+
+    session["history"].clear()
+    session["room_name"] = room_name
+    return True
 
 
 def handle_message(client, collection, session_id, message):
