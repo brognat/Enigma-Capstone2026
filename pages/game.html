@@ -3,14 +3,29 @@
   <head>
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-    <title>Game - The Enigma Escape Room</title>
+    <title>The Enigma Escape Room</title>
     <link rel="stylesheet" href="../src/css/Style.css" />
+    <link rel="stylesheet" href="../src/css/Game.css" />
   </head>
-  <body>
-    <main id="game-root" aria-label="Game placeholder">
-      <h1>Game Goes Here</h1>
+  <body class="game-page">
+    <main id="game-root" aria-label="The Enigma Escape Room">
+      <header class="room-toolbar">
+        <h1 id="room-title">Loading room...</h1>
+        <nav aria-label="Game controls">
+          <a href="../index.html">Exit</a>
+          <a
+            class="finish-room button"
+            id="finish-room"
+            href="complete.html"
+            >Finish room</a
+          >
+        </nav>
+      </header>
+      <p id="hud" hidden></p>
+      <p id="climate-status" role="status" hidden></p>
+      <p id="scene-status" role="status" hidden></p>
+      <p id="room-error" role="alert" hidden></p>
     </main>
-    <a class="finish-room button" href="./complete.html">Finish room</a>
     <button
       class="robot-face robot-face--full"
       id="robot-chat-toggle"
@@ -21,23 +36,14 @@
       data-ai-mode="full"
       hidden
     >
-      <span class="antenna left"></span>
-      <span class="antenna right"></span>
-      <span class="top-piece"></span>
-
-      <span class="ear left"></span>
-      <span class="ear right"></span>
-
-      <span class="head"></span>
-
+      <span class="antenna left"></span><span class="antenna right"></span>
+      <span class="top-piece"></span><span class="ear left"></span>
+      <span class="ear right"></span><span class="head"></span>
       <span class="eye left"><span class="pupil"></span></span>
       <span class="eye right"><span class="pupil"></span></span>
-
       <span class="mouth">
-        <span class="tooth"></span>
-        <span class="tooth"></span>
-        <span class="tooth"></span>
-        <span class="tooth"></span>
+        <span class="tooth"></span><span class="tooth"></span>
+        <span class="tooth"></span><span class="tooth"></span>
         <span class="tooth"></span>
       </span>
     </button>
@@ -51,23 +57,14 @@
       data-ai-mode="collaborative"
       hidden
     >
-      <span class="antenna left"></span>
-      <span class="antenna right"></span>
-      <span class="top-piece"></span>
-
-      <span class="ear left"></span>
-      <span class="ear right"></span>
-
-      <span class="head"></span>
-
+      <span class="antenna left"></span><span class="antenna right"></span>
+      <span class="top-piece"></span><span class="ear left"></span>
+      <span class="ear right"></span><span class="head"></span>
       <span class="eye left"><span class="pupil"></span></span>
       <span class="eye right"><span class="pupil"></span></span>
-
       <span class="mouth">
-        <span class="tooth"></span>
-        <span class="tooth"></span>
-        <span class="tooth"></span>
-        <span class="tooth"></span>
+        <span class="tooth"></span><span class="tooth"></span>
+        <span class="tooth"></span><span class="tooth"></span>
         <span class="tooth"></span>
       </span>
     </button>
@@ -92,10 +89,17 @@
           &times;
         </button>
       </header>
-      <p class="robot-chat-message" id="robot-chat-message">
-        Hi! I'm your A.I. game assistant, here to help you escape!
-      </p>
-      <label class="robot-chat-label" for="robot-chat-input">Your message</label>
+      <div class="robot-chat-messages" role="log" aria-label="Conversation">
+        <div class="robot-chat-row robot-chat-row--assistant">
+          <p class="robot-chat-message" id="robot-chat-message">
+            Hi! I'm your A.I. game assistant, here to help you escape!
+          </p>
+          <span class="robot-chat-avatar" aria-hidden="true"></span>
+        </div>
+      </div>
+      <label class="robot-chat-label" for="robot-chat-input"
+        >Your message</label
+      >
       <div class="robot-chat-composer">
         <textarea
           id="robot-chat-input"
@@ -126,12 +130,18 @@
           &times;
         </button>
       </header>
-      <p class="robot-chat-message" id="collaborative-robot-chat-message">
-        Hi! I'm your A.I. collaborator, here to help you and your team escape!
-      </p>
-      <label class="robot-chat-label" for="collaborative-robot-chat-input">
-        Your message
-      </label>
+      <div class="robot-chat-messages" role="log" aria-label="Conversation">
+        <div class="robot-chat-row robot-chat-row--assistant">
+          <p class="robot-chat-message" id="collaborative-robot-chat-message">
+            Hi! I'm your A.I. collaborator, here to help you and your team
+            escape!
+          </p>
+          <span class="robot-chat-avatar" aria-hidden="true"></span>
+        </div>
+      </div>
+      <label class="robot-chat-label" for="collaborative-robot-chat-input"
+        >Your message</label
+      >
       <div class="robot-chat-composer">
         <textarea
           id="collaborative-robot-chat-input"
@@ -147,5 +157,6 @@
       </p>
     </section>
     <script type="module" src="../src/website/Assistant.js"></script>
+    <script type="module" src="../src/website/Game.js"></script>
   </body>
 </html>

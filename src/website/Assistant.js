@@ -1,4 +1,7 @@
-const selectedAiMode = sessionStorage.getItem("aiMode");
+const savedAiMode = sessionStorage.getItem("aiMode");
+const selectedAiMode = ["full", "collaborative", "none"].includes(savedAiMode)
+  ? savedAiMode
+  : "full";
 const greetings = {
   full: "Hi! I'm your A.I. game assistant, here to help you escape!",
   collaborative:
@@ -41,6 +44,13 @@ companions.forEach((companion) => {
   companion.panel.querySelector(".robot-chat-message").textContent =
     greetings[selectedAiMode];
 
+  const avatar = document.createElement("span");
+  avatar.className = `robot-face robot-face--${selectedAiMode}`;
+  avatar.replaceChildren(
+    ...Array.from(companion.toggle.children, (child) => child.cloneNode(true)),
+  );
+  companion.panel.querySelector(".robot-chat-avatar").append(avatar);
+
   companion.toggle.addEventListener("click", () => {
     setChatOpen(companion, companion.panel.hidden);
   });
@@ -50,6 +60,8 @@ companions.forEach((companion) => {
     .addEventListener("click", () => {
       setChatOpen(companion, false);
     });
+
+  setChatOpen(companion, true);
 });
 
 document.addEventListener("keydown", (event) => {
