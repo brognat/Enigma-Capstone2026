@@ -582,6 +582,48 @@ input:focus-visible {
 	accent-color: var(--color-accent-strong);
 }
 
+.time-limit-options {
+	margin-top: 24px;
+}
+
+.time-limit-row {
+	display: flex;
+	flex-wrap: wrap;
+	align-items: center;
+	gap: 16px;
+}
+
+.time-limit-row input[type="text"] {
+	width: 110px;
+	min-height: 44px;
+	border: 1px solid var(--color-muted);
+	border-radius: 4px;
+	padding: 8px 12px;
+	color: var(--color-text);
+	font: inherit;
+	background: var(--color-background);
+}
+
+.time-limit-row input[type="text"]:disabled {
+	opacity: 0.45;
+	border-color: rgba(185, 168, 140, 0.35);
+	cursor: not-allowed;
+}
+
+.infinity-toggle {
+	display: inline-flex;
+	align-items: center;
+	gap: 10px;
+	min-height: 44px;
+	color: var(--color-text);
+	cursor: pointer;
+}
+
+.infinity-toggle input[type="checkbox"] {
+	flex-shrink: 0;
+	accent-color: var(--color-accent-strong);
+}
+
 .setup-note {
 	font-size: 0.85rem;
 }

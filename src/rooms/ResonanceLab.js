@@ -10,7 +10,6 @@ const WALL_H = 5;
 const HALL_W = 4;
 const HALL_H = 4;
 const HALL_LEN = 14;
-const TILE_W = 2.5; // world width of one stone texture tile
 const BACK_Z = -ROOM_D / 2;
 
 const v = (x, y, z) => new THREE.Vector3(x, y, z);
@@ -19,7 +18,6 @@ const v = (x, y, z) => new THREE.Vector3(x, y, z);
 class ResonanceLab extends BaseRoom {
     constructor(canvasWidth, canvasHeight) {
         super(canvasWidth, canvasHeight);
-        this.stoneSurfaces = [];
         this.speakerBodyMaterial = null;
         this.speakerConeMaterial = null;
         this.build();
@@ -34,7 +32,7 @@ class ResonanceLab extends BaseRoom {
         this.#setUpWaveDisplay();
         addResonanceLabObjects(this.scene);
         this.setUpPlayers();
-        this.#loadStoneTextures();
+        this.loadStoneTextures();
     }
 
     #setUpCameraAndLights() {
@@ -170,21 +168,10 @@ class ResonanceLab extends BaseRoom {
         this.#addWaveDisplay(6, "SOUND ANALYZER", ["LAST SOUND", "FREQ: -- Hz  AMP: --"], "#ffc66d", 0);
     }
 
-
-    #stoneMaterial(width, height, type = "wall") {
-        const material = new THREE.MeshStandardMaterial({
-            color: 0x555555,
-            roughness: 0.9,
-            side: THREE.DoubleSide,
-        });
-        this.stoneSurfaces.push({ material, width, height, type });
-        return material;
-    }
-
     #plane(w, h, pos, rotY = 0, rotX = 0, type = "wall") {
         const mesh = new THREE.Mesh(
             new THREE.PlaneGeometry(w, h),
-            this.#stoneMaterial(w, h, type),
+            this.createStoneMaterial(w, h, type),
         );
         mesh.position.copy(pos);
         mesh.rotation.set(rotX, rotY, 0);
@@ -289,39 +276,6 @@ class ResonanceLab extends BaseRoom {
         this.scene.add(indicator);
     }
 
-    #applyStoneTexture(baseTex, surfaceType) {
-        baseTex.colorSpace = THREE.SRGBColorSpace;
-        for (const { material, width, height, type } of this.stoneSurfaces) {
-            if (type !== surfaceType) continue;
-            const tex = baseTex.clone();
-            tex.wrapS = tex.wrapT = THREE.RepeatWrapping;
-            const tileHeight =
-                (TILE_W * baseTex.image.height) / baseTex.image.width;
-            tex.repeat.set(width / TILE_W, height / tileHeight);
-            material.map = tex;
-            material.color.set(0xffffff);
-            material.needsUpdate = true;
-        }
-    }
-
-    #loadStoneTextures() {
-        const stoneLoader = new THREE.TextureLoader();
-        Promise.all([
-            stoneLoader.loadAsync("/textures/Stonewall.png"),
-            stoneLoader.loadAsync("/textures/Stonewalls2.jpg"),
-        ])
-            .then(([stonewall, stonewalls2]) => {
-                this.#applyStoneTexture(stonewall, "floor");
-                this.#applyStoneTexture(stonewalls2, "wall");
-            })
-            .catch((error) => {
-                console.error(
-                    "Unable to load the Sound Shatter stone textures:",
-                    error,
-                );
-            });
-    }
-
     setUpPlayers() {
         // TODO need to set up player spawn for this room
         // Note since its not inplemnted it thorws a bug in GameLoop
@@ -338,7 +292,9 @@ class ResonanceLab extends BaseRoom {
         this.initInteractables();
     }
 
-    animate() {}
+    animate(elapsed, deltaTime, inputs) {
+
+    }
 }
 
 export default ResonanceLab;

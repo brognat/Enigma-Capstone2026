@@ -65,6 +65,26 @@
             No A.I. implementation
           </label>
         </fieldset>
+        <fieldset class="time-limit-options">
+          <legend>Room time limit (minutes)</legend>
+          <div class="time-limit-row">
+            <input
+              id="time-limit"
+              name="timeLimit"
+              type="text"
+              inputmode="numeric"
+              pattern="[1-9][0-9]*"
+              placeholder="e.g. 30"
+              title="Please enter a whole number greater than 0."
+              aria-label="Room time limit in minutes"
+              required
+            />
+            <label class="infinity-toggle">
+              <input id="time-infinity" type="checkbox" />
+              Infinity (&infin;)
+            </label>
+          </div>
+        </fieldset>
         <div class="setup-actions">
           <button id="cancel-setup" class="secondary-button" type="button">
             Cancel
@@ -74,5 +94,13 @@
       </form>
     </dialog>
     <script type="module" src="./src/website/PlayerSetup.js"></script>
+      <script type="module">
+      import { assetLoader } from "./src/game/core/AssetLoader";
+      
+      // Wait until index.html finishes initial paint, then prepare the cache in the background
+      window.addEventListener("load", () => {
+        assetLoader.preloadForNextPage();
+    });
+  </script>
   </body>
 </html>

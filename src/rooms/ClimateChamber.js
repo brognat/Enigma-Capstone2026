@@ -2,6 +2,7 @@ import * as THREE from "three";
 import BaseRoom from "./BaseRoom";
 import { addOutdoorBackWall } from "./OutdoorBackWall.js";
 import { addOutdoorForest } from "./OutdoorForest.js";
+import { assetLoader } from "../game/core/AssetLoader.js";
 
 const ROOM_W = 26;
 const ROOM_D = 16;
@@ -430,10 +431,9 @@ class ClimateChamber extends BaseRoom {
   }
 
   #loadTextures() {
-    const loader = new THREE.TextureLoader();
     Promise.all([
-      loader.loadAsync("/textures/Grass.png"),
-      loader.loadAsync("/textures/Stonewall.png"),
+      assetLoader.loadTexture("/textures/Grass.png"),
+      assetLoader.loadTexture("/textures/Stonewall.png"),
     ])
       .then(([grassTexture, stoneTexture]) => {
         const tileHeight =

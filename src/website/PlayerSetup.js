@@ -1,6 +1,8 @@
 const setupMenu = document.getElementById("setup-menu");
 const setupForm = document.getElementById("setup-form");
 const user2Input = document.getElementById("user-2-id");
+const timeLimitInput = document.getElementById("time-limit");
+const timeInfinityCheckbox = document.getElementById("time-infinity");
 
 document.getElementById("start-button").addEventListener("click", () => {
   setupMenu.showModal();
@@ -24,6 +26,16 @@ function clearCustomValidity() {
 // Clear custom valididty to make sure the validity message doesnt carry on from last submit
 user2Input.addEventListener("input", clearCustomValidity);
 
+timeInfinityCheckbox.addEventListener("change", () => {
+  const isInfinity = timeInfinityCheckbox.checked;
+  timeLimitInput.disabled = isInfinity;
+  timeLimitInput.required = !isInfinity;
+
+  if (!isInfinity) {
+    timeLimitInput.focus();
+  }
+});
+
 setupForm.addEventListener("submit", (event) => {
   event.preventDefault();
 
@@ -38,9 +50,14 @@ setupForm.addEventListener("submit", (event) => {
     return;
   }
 
+  const timeLimit = timeInfinityCheckbox.checked
+    ? "infinity"
+    : timeLimitInput.value.trim();
+
   sessionStorage.setItem("user1Id", user1Id);
   sessionStorage.setItem("user2Id", user2Id);
   sessionStorage.setItem("aiMode", aiMode);
+  sessionStorage.setItem("timeLimit", timeLimit);
 
   window.location.assign("../pages/game.html");
 });

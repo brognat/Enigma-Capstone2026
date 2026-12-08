@@ -1,5 +1,6 @@
 // rooms/BaseRoom.js
 import * as THREE from 'three';
+import { assetLoader } from '../game/core/AssetLoader';
 
 class BaseRoom {
     constructor(canvasWidth, canvasHeight) {
@@ -21,12 +22,14 @@ class BaseRoom {
         this.canvasHeight = canvasHeight;
 
         // Shared state available to all rooms
+        this.isActive = false;
         this.physicsEngine = null;
         this.player1 = null;
         this.player2 = null;
         this.controller = null;
         this.speed = 2.5 // Default
         this.pendingInteractables = [];
+        this.stoneSurfaces = [];
 
         this.scene = new THREE.Scene();
 
@@ -40,6 +43,49 @@ class BaseRoom {
     // SHARED METHODS (Inherited & ready to use)
     // ==========================================
 
+    createStoneMaterial(width, height, type = "wall") {
+        const material = new THREE.MeshStandardMaterial({
+            color: 0x555555,
+            roughness: 0.9,
+            side: THREE.DoubleSide,
+        });
+        this.stoneSurfaces.push({ material, width, height, type });
+        return material;
+    }
+
+    async loadStoneTextures({
+        floorPath = "/textures/Stonewall.png",
+        wallPath = "/textures/Stonewalls2.jpg",
+        tileWidth = 2.5,
+        floorTileHeight = null,
+    } = {}) {
+        if (this.stoneSurfaces.length === 0) return;
+
+        try {
+            const [floorTex, wallTex] = await Promise.all([
+                assetLoader.loadTexture(floorPath),
+                assetLoader.loadTexture(wallPath),
+            ]);
+
+            for (const { material, width, height, type } of this.stoneSurfaces) {
+                const baseTex = type === "floor" ? floorTex : wallTex;
+                const tex = baseTex.clone();
+                tex.wrapS = tex.wrapT = THREE.RepeatWrapping;
+
+                const tileH =
+                    type === "floor" && floorTileHeight
+                        ? floorTileHeight
+                        : (tileWidth * baseTex.image.height) / baseTex.image.width;
+
+                tex.repeat.set(width / tileWidth, height / tileH);
+                material.map = tex;
+                material.color.set(0xffffff);
+                material.needsUpdate = true;
+            }
+        } catch (error) {
+            console.error(`Unable to load stone textures for ${this.constructor.name}:`, error);
+        }
+    }
 
     onResize(width, height) {
         this.camera.aspect = width / height;
@@ -49,6 +95,8 @@ class BaseRoom {
     }
     
     movePlayers(deltaTime, movements) {
+        if (!this.controller || !this.player1 || !this.player2) return;
+
         const movement1 = movements.movement1;
         const movement2 = movements.movement2;
 
@@ -162,7 +210,7 @@ class BaseRoom {
     /**
      * Update room logic.
      */
-    animate(deltaTime, inputs) {
+    animate(elapsed, delta, inputs) {
         throw new Error("Method 'animate(deltaTime, inputs)' must be implemented.");
     }
 

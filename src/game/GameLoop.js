@@ -1,50 +1,129 @@
 import * as Three from "three";
 import Stats from "three/examples/jsm/libs/stats.module.js";
 import PhysicsEngine from "./core/physicsEngine";
-import Testing from "../rooms/Testing";
+import Maze from "../rooms/Maze.js";
+import ClimateChamber from "../rooms/ClimateChamber.js";
+import DemolitionLab from "../rooms/DemolitionLab.js";
+import ResonanceLab from "../rooms/ResonanceLab.js";
+import RiverCrossing from "../rooms/RiverCrossing.js";
 
-const PLAYER_1 = 'player1';
-const PLAYER_2 = 'player2';
+const ROOM_CONFIGS = [
+    {
+        slug: "maze",
+        RoomClass: Maze,
+        title: "Choose a Path",
+        label: "Room of Choices",
+        sceneLabel: "3D stone maze room with four exits",
+        hud: "Four paths lead out of the maze. Choose wisely.\nRed: W A S D | Blue: Arrow keys",
+        shadows: true,
+        focusable: true,
+    },
+    {
+        slug: "climate",
+        RoomClass: ClimateChamber,
+        title: "The Climate Chamber",
+        label: "The Climate Chamber",
+        sceneLabel: "A sunlit greenhouse with soil planters along its glass walls, grass and trees outside, Victor, a color-changing temperature display, and a stone back building",
+        shadows: true,
+        statusId: "climate-status",
+        status: "Victor is sensitive to the temperature. Keep him within his desired range of 30-36 F!",
+    },
+    {
+        slug: "demolition",
+        RoomClass: DemolitionLab,
+        title: "Break the Wall",
+        label: "Crane room",
+        sceneLabel: "Crane room with a wrecking ball and an exit",
+        hud: "Use the crane and its wrecking ball to break the wall and reach the exit.\nRed: W A S D | Blue: Arrow keys",
+        shadows: true,
+        focusable: true,
+    },
+    {
+        slug: "resonance",
+        RoomClass: ResonanceLab,
+        title: "Sound Shatter",
+        label: "Sound Shatter",
+        sceneLabel: "Sound Shatter room with a speaker and glass pane",
+    },
+    {
+        slug: "river",
+        RoomClass: RiverCrossing,
+        title: "Outdoor Room",
+        focusable: true,
+        label: "Outdoor room with two streams",
+        sceneLabel: "Grassy outdoor clearing with two water streams, four slatted wooden docks on round legs, and a stone back wall with a wooden door",
+    },
+];
+
+const ROOM_KEYBINDS = {
+    '1': 'maze',
+    '2': 'resonance',
+    '3': 'demolition',
+    '4': 'climate',
+    '5': 'river',
+};
+
+const PLAYER_1 = "player1";
+const PLAYER_2 = "player2";
 
 /* Entry point for the game */
 class GameLoop {
-    constructor() {
-        // Get canvas to render the game on
-        this.gameCanvas = document.getElementById("game-canvas");
+    constructor({ ariaLabel = "The Enigma Escape Room", focusable = true } = {}) {
+        // Get the game root to render the game on
+        this.root = document.getElementById("game-root");
+        if (!this.root) {
+            throw new Error("Unable to start the game: #game-root was not found.");
+        }
+
+        const width = this.root.clientWidth;
+        const height = this.root.clientHeight;
 
         // Initialize the WebGLRenderer
         this.renderer = new Three.WebGLRenderer({
-            canvas: this.gameCanvas,
-            antialias: true
+            antialias: true,
+            alpha: true,
         });
-        this.renderer.setSize(this.gameCanvas.clientWidth, this.gameCanvas.clientHeight, false);
-        this.renderer.setPixelRatio(window.devicePixelRatio);
-        this.renderer.setClearColor(0x272727);
+        this.renderer.setClearColor(0x000000, 0);
         this.renderer.shadowMap.enabled = true;
+        this.renderer.setPixelRatio(window.devicePixelRatio);
+        this.renderer.domElement.style.display = "block";
+        this.renderer.domElement.style.width = "100%";
+        this.renderer.domElement.style.height = "100%";
+        this.renderer.setSize(width, height, false);
 
-        this.initPhysics();
-        // this.renderer.setAnimationLoop(this.animation.bind(this));
+        // Accessibility & focus setup on the generated canvas
+        this.renderer.domElement.setAttribute("role", "img");
+        this.renderer.domElement.setAttribute("aria-label", ariaLabel);
+        this.renderer.domElement.addEventListener("pointerdown", () => {
+            if (this.activeConfig ? this.activeConfig.focusable : focusable) {
+                this.renderer.domElement.focus();
+            }
+        });
+        if (focusable) {
+            this.renderer.domElement.tabIndex = 0;
+        }
 
-        this.room = new Testing(this.gameCanvas.clientWidth, this.gameCanvas.clientHeight);
+        // Inject the canvas as the first child of #game-root so HUD/toolbar overlays sit on top
+        this.root.prepend(this.renderer.domElement);
 
-        // Scene
-        this.scene = this.room.getScene();
-
-        // Camera
-        this.camera = this.room.getCamera();
-
-        // Get the players and map them
-        const players = this.room.getPlayers();
-        this.player1 = players.player1;
-        this.player2 = players.player2;
-
+        this.rooms = [];
+        this.roomMap = new Map(); // slug -> { room, config }
+        this.room = null;
+        this.activeConfig = null;
+        this.scene = null;
+        this.camera = null;
+        this.player1 = null;
+        this.player2 = null;
+        this.physicsEngine = null;
+        this.eventQueue = null;
         this.componentMap = new Map();
-        this.componentMap.set(this.player1.name, this.player1);
-        this.componentMap.set(this.player2.name, this.player2);
 
         // Movement inputs
         this.movement1 = { forward: 0, right: 0 };
         this.movement2 = { forward: 0, right: 0 };
+
+        // Time limit for the rooms
+        this.time = this.#getRoomTimeLimit();
 
         // Helpful components
         this.timer = new Three.Timer();
@@ -53,25 +132,151 @@ class GameLoop {
         document.body.appendChild(this.stats.dom);
 
         this.addEventListeners();
+        this.loadRooms();
+        this.initPhysics();
+    }
+
+    #syncRoomUI(config) {
+        if (!config) return;
+
+        document.title = `${config.title} - The Enigma Escape Room`;
+        this.root.setAttribute("aria-label", config.label);
+        this.renderer.domElement.setAttribute("aria-label", config.sceneLabel);
+
+        const titleEl = document.getElementById("room-title");
+        if (titleEl) {
+            titleEl.textContent = config.title;
+        }
+
+        const finishEl = document.getElementById("finish-room");
+        if (finishEl) {
+            finishEl.href = config.slug === "maze" ? "./pages/complete.html" : "./Game.html";
+        }
+
+        const hudEl = document.getElementById("hud");
+        if (hudEl) {
+            hudEl.dataset.room = config.slug;
+            if (config.hud) {
+                hudEl.textContent = config.hud;
+                hudEl.hidden = false;
+            } else {
+                hudEl.textContent = "";
+                hudEl.hidden = true;
+            }
+        }
+
+        for (const id of ["climate-status", "scene-status"]) {
+            const el = document.getElementById(id);
+            if (el) {
+                el.hidden = true;
+                el.textContent = "";
+            }
+        }
+
+        if (config.statusId) {
+            const statusEl = document.getElementById(config.statusId);
+            if (statusEl) {
+                statusEl.textContent = config.status ?? "";
+                statusEl.hidden = false;
+            }
+        }
+
+        const errorEl = document.getElementById("room-error");
+        if (errorEl) {
+            errorEl.hidden = true;
+            errorEl.textContent = "";
+        }
+    }
+
+    #showRoomError(message) {
+        console.error(message);
+        const errorEl = document.getElementById("room-error");
+        if (errorEl) {
+            errorEl.textContent = message;
+            errorEl.hidden = false;
+        }
     }
 
     async initPhysics() {
-        // Initialize the physics
-        this.physicsEngine = new PhysicsEngine();
-        await this.physicsEngine.init();
-        
-        // Create event queue to track collisions
-        this.eventQueue = new this.physicsEngine.RAPIER.EventQueue(true);
+        try {
+            const physicsEngine = new PhysicsEngine();
+            await physicsEngine.init();
 
-        // Enable the physics in the initial room
-        this.room.enablePhysics(this.physicsEngine);
+            this.physicsEngine = physicsEngine;
+            this.eventQueue = new this.physicsEngine.RAPIER.EventQueue(true);
 
-        // Start rendering the world
-        this.renderer.setAnimationLoop(this.animation.bind(this));
+            // Enable physics on whichever room is currently active
+            if (this.room && !this.room.physicsEngine) {
+                this.room.enablePhysics(this.physicsEngine);
+            }
+        } catch (error) {
+            this.#showRoomError(`Failed to initialize physics: ${error.message}`);
+        }
+    }
+
+    // Builds the requested starting room first and instantiates remaining rooms in the background
+    async loadRooms() {
+        const width = this.root.clientWidth;
+        const height = this.root.clientHeight;
+        const [initialConfig, ...otherConfigs] = ROOM_CONFIGS;
+
+        try {
+            // Create the starting room (Maze) and start rendering right away
+            const initialRoom = new initialConfig.RoomClass(width, height);
+            this.rooms.push(initialRoom);
+            this.roomMap.set(initialConfig.slug, { room: initialRoom, config: initialConfig });
+
+            this.setActiveRoom(initialRoom, initialConfig);
+            this.renderer.setAnimationLoop(this.animation.bind(this));
+
+            // Instantiate the other rooms visually (physics stays deferred until activated)
+            for (const config of otherConfigs) {
+                await new Promise((resolve) => setTimeout(resolve, 0));
+                if (this.roomMap.has(config.slug)) continue;
+
+                const room = new config.RoomClass(width, height);
+                this.rooms.push(room);
+                this.roomMap.set(config.slug, { room, config });
+            }
+        } catch (error) {
+            this.#showRoomError(`Unable to load room "${initialConfig.slug}": ${error.message}`);
+        }
+    }
+
+    switchRoom(slugOrIndex) {
+        const config =
+            typeof slugOrIndex === 'number'
+                ? ROOM_CONFIGS[slugOrIndex]
+                : ROOM_CONFIGS.find((cfg) => cfg.slug === slugOrIndex);
+
+        if (!config) {
+            this.#showRoomError(`Unknown room: "${slugOrIndex}"`);
+            return;
+        }
+
+        let entry = this.roomMap.get(config.slug);
+        if (!entry) {
+            const width = this.root.clientWidth;
+            const height = this.root.clientHeight;
+            const room = new config.RoomClass(width, height);
+            this.rooms.push(room);
+            entry = { room, config };
+            this.roomMap.set(config.slug, entry);
+        }
+
+        this.setActiveRoom(entry.room, entry.config);
     }
 
     addEventListeners() {
         window.addEventListener('keydown', (event) => {
+            const tag = event.target?.tagName;
+            if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT') return;
+
+            // Room switching keybinds (1-5)
+            if (!event.repeat && ROOM_KEYBINDS[event.key]) {
+                this.switchRoom(ROOM_KEYBINDS[event.key]);
+                return;
+            }
 
             // Movement input for player 1
             if (event.key === 'w') this.movement1.forward = 1;
@@ -99,7 +304,6 @@ class GameLoop {
             } else if (event.key === '/') {
                 this.interact(PLAYER_2, 3);
             }
-
         });
 
         window.addEventListener('keyup', (event) => {
@@ -115,25 +319,28 @@ class GameLoop {
     }
 
     onResize() {
-        const width = this.gameCanvas.clientWidth;
-        const height = this.gameCanvas.clientHeight;
+        const width = this.root.clientWidth;
+        const height = this.root.clientHeight;
         this.renderer.setSize(width, height, false);
-        this.camera.aspect = width / height;
-        this.camera.updateProjectionMatrix();
+        if (this.room) {
+            this.room.onResize(width, height);
+        }
     }
 
     addToPlayerRange(playerName, interactable) {
         const player = this.componentMap.get(playerName);
-        player.addToRange(interactable);
+        if (player) player.addToRange(interactable);
     }
 
     removeFromPlayerRange(playerName, interactable) {
         const player = this.componentMap.get(playerName);
-        player.removeFromRange(interactable);
+        if (player) player.removeFromRange(interactable);
     }
 
     interact(playerName, actionType) {
         const player = this.componentMap.get(playerName);
+        if (!player) return;
+
         const interactable = player.getInRange().at(0);
 
         // Make sure its some sort of interactable object 
@@ -147,42 +354,106 @@ class GameLoop {
         }
     }
 
+    setActiveRoom(room, config = null) {
+        if (this.room) {
+            this.room.isActive = false;
+        }
+
+        if (this.physicsEngine && !room.physicsEngine) {
+            room.enablePhysics(this.physicsEngine);
+        }
+
+        const resolvedConfig =
+            config || ROOM_CONFIGS.find((cfg) => room instanceof cfg.RoomClass) || null;
+
+        const shadowsEnabled = Boolean(resolvedConfig?.shadows);
+        if (this.renderer.shadowMap.enabled !== shadowsEnabled) {
+            this.renderer.shadowMap.enabled = shadowsEnabled;
+            this.renderer.shadowMap.needsUpdate = true;
+        }
+
+        if (resolvedConfig?.focusable) {
+            this.renderer.domElement.tabIndex = 0;
+        } else {
+            this.renderer.domElement.removeAttribute("tabIndex");
+        }
+
+        room.isActive = true;
+        this.room = room;
+        this.activeConfig = resolvedConfig;
+        this.scene = room.getScene();
+        this.camera = room.getCamera();
+
+        const { player1, player2 } = room.getPlayers();
+        this.player1 = player1;
+        this.player2 = player2;
+
+        this.componentMap.clear();
+        if (this.player1) this.componentMap.set(this.player1.name, this.player1);
+        if (this.player2) this.componentMap.set(this.player2.name, this.player2);
+
+        this.#syncRoomUI(resolvedConfig);
+    }
+
+    #getRoomTimeLimit() {
+        const time = sessionStorage.getItem("timeLimit");
+
+        if (!time) {
+            console.error("No input recived for time limit. Defaulting to infinity")
+            return -1;
+        }
+
+        if (time === "infinity") return -1;
+
+        return Number(time);
+    }
+
     animation() {
         this.timer.update();
         this.stats.update();
-        this.renderer.render(this.scene, this.camera);
 
-        // Check that everything is initialized
-        if (!this.physicsEngine || !this.eventQueue) return;
+        if (!this.scene || !this.camera || !this.room) return;
 
-        // Move the players
-        this.room.movePlayers(this.timer.getDelta(), { movement1: this.movement1, movement2: this.movement2 });
+        const delta = this.timer.getDelta();
+        const elapsed = this.timer.getElapsed();
 
-        // Step the world with updated character positions
-        this.physicsEngine.world.step(this.eventQueue);
-
-        // Drain collision events
-        this.eventQueue.drainCollisionEvents((handle1, handle2, started) => {
-            // Get the user data of both colliders
-            const data1 = this.physicsEngine.world.getCollider(handle1)?.userData;
-            const data2 = this.physicsEngine.world.getCollider(handle2)?.userData;
-            // Check to see which one is the player
-            const isFirst = data1.name.includes('player');
-
-
-            // Get the names of both objects
-            const player = isFirst ? data1.name : data2.name;
-            const interactable = !isFirst ? data1.name : data2.name;
-
-            if (started) {
-                this.addToPlayerRange(player, interactable);
-            } else {
-                this.removeFromPlayerRange(player, interactable);
+        // Step physics and process collisions once Rapier is initialized
+        if (this.physicsEngine && this.eventQueue) {
+            if (this.player1 && this.player2) {
+                this.room.movePlayers(delta, {
+                    movement1: this.movement1,
+                    movement2: this.movement2,
+                });
             }
 
+            this.physicsEngine.world.step(this.eventQueue);
+
+            this.eventQueue.drainCollisionEvents((handle1, handle2, started) => {
+                const data1 = this.physicsEngine.world.getCollider(handle1)?.userData;
+                const data2 = this.physicsEngine.world.getCollider(handle2)?.userData;
+                if (!data1?.name || !data2?.name) return;
+
+                const isFirst = data1.name.includes("player");
+                const player = isFirst ? data1.name : data2.name;
+                const interactable = !isFirst ? data1.name : data2.name;
+
+                if (started) {
+                    this.addToPlayerRange(player, interactable);
+                } else {
+                    this.removeFromPlayerRange(player, interactable);
+                }
+            });
+        }
+
+        this.room.animate(elapsed, {
+            delta,
+            movement1: this.movement1,
+            movement2: this.movement2,
         });
+
+        this.renderer.render(this.scene, this.camera);
     }
 }
 
 // Game entry
-new GameLoop();
+window.gameLoop = new GameLoop();

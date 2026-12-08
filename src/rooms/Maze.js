@@ -7,7 +7,6 @@ const ROOM_W = 20, ROOM_D = 16, WALL_H = 5;
 const INNER_H = 2.5; // maze walls are lower than the outer walls so the camera can see the paths
 const HALL_W = 4, HALL_H = 4, HALL_LEN = 8;
 const CELL = 2; // world size of one maze grid cell
-const TILE_W = 2.5; // world width of one stone texture tile
 const BACK_Z = -ROOM_D / 2;
 
 const v = (x, y, z) => new THREE.Vector3(x, y, z);
@@ -20,8 +19,6 @@ const gridZ = (gz) => BACK_Z + gz * CELL;
 class Maze extends BaseRoom {
     constructor(canvasWidth, canvasHeight) {
         super(canvasWidth, canvasHeight);
-        // Keep track of each stone surface so floors and walls can use different textures.
-        this.stoneSurfaces = [];
         this.build();
     }
 
@@ -31,7 +28,7 @@ class Maze extends BaseRoom {
         this.#setUpExitsAndHallways();
         this.#setUpMazeWalls();
         this.setUpPlayers();
-        this.#loadStoneTextures();
+        this.loadStoneTextures();
     }
 
     #setUpCameraAndLights() {
@@ -56,7 +53,7 @@ class Maze extends BaseRoom {
 
     #setUpStructure() {
         // Room floor and side walls (front wall omitted so the camera can see in).
-        this.#plane(ROOM_W, ROOM_D, v(0, 0, 0), 0, -Math.PI / 2, false, this.#stoneMaterial(ROOM_W, ROOM_D, "floor"));
+        this.#plane(ROOM_W, ROOM_D, v(0, 0, 0), 0, -Math.PI / 2, false, this.createStoneMaterial(ROOM_W, ROOM_D, "floor"));
         this.#plane(ROOM_D, WALL_H, v(-ROOM_W / 2, WALL_H / 2, 0), Math.PI / 2);
         this.#plane(ROOM_D, WALL_H, v(ROOM_W / 2, WALL_H / 2, 0), -Math.PI / 2);
     }
@@ -83,7 +80,7 @@ class Maze extends BaseRoom {
 
         for (const { x, color } of exits) {
             this.#plane(HALL_W, WALL_H - HALL_H, v(x, HALL_H + (WALL_H - HALL_H) / 2, BACK_Z));
-            this.#plane(HALL_W, HALL_LEN, v(x, 0, hallMidZ), 0, -Math.PI / 2, false, this.#stoneMaterial(HALL_W, HALL_LEN, "floor"));
+            this.#plane(HALL_W, HALL_LEN, v(x, 0, hallMidZ), 0, -Math.PI / 2, false, this.createStoneMaterial(HALL_W, HALL_LEN, "floor"));
             this.#plane(HALL_LEN, HALL_H, v(x - HALL_W / 2, HALL_H / 2, hallMidZ), Math.PI / 2);
             this.#plane(HALL_LEN, HALL_H, v(x + HALL_W / 2, HALL_H / 2, hallMidZ), -Math.PI / 2);
             this.#plane(HALL_W, HALL_H, v(x, HALL_H / 2, hallBackZ));
@@ -95,42 +92,7 @@ class Maze extends BaseRoom {
         }
     }
 
-    #applyStoneTexture(baseTex, surfaceType) {
-        baseTex.colorSpace = THREE.SRGBColorSpace;
-        this.stoneSurfaces.forEach(({ material, width, height, type }) => {
-            if (type !== surfaceType) return;
-            const tex = baseTex.clone();
-            tex.wrapS = tex.wrapT = THREE.RepeatWrapping;
-            const tileHeight = TILE_W * baseTex.image.height / baseTex.image.width;
-            tex.repeat.set(width / TILE_W, height / tileHeight);
-            material.map = tex;
-            material.color.set(0xffffff);
-            material.needsUpdate = true;
-        });
-    }
-
-    #loadStoneTextures() {
-        const stoneLoader = new THREE.TextureLoader();
-        Promise.all([
-            stoneLoader.loadAsync("/textures/Stonewall.png"),
-            stoneLoader.loadAsync("/textures/Stonewalls2.jpg"),
-        ])
-            .then(([stonewall, stonewalls2]) => {
-                this.#applyStoneTexture(stonewall, "floor");
-                this.#applyStoneTexture(stonewalls2, "wall");
-            })
-            .catch((error) => {
-                console.error("Unable to load the maze room stone textures.", error);
-            });
-    }
-
-    #stoneMaterial(width, height, type = "wall") {
-        const material = new THREE.MeshStandardMaterial({ color: 0x555555, roughness: 0.9, side: THREE.DoubleSide });
-        this.stoneSurfaces.push({ material, width, height, type });
-        return material;
-    }
-
-    #plane(w, h, pos, rotY = 0, rotX = 0, castShadow = false, material = this.#stoneMaterial(w, h)) {
+    #plane(w, h, pos, rotY = 0, rotX = 0, castShadow = false, material = this.createStoneMaterial(w, h)) {
         const mesh = new THREE.Mesh(new THREE.PlaneGeometry(w, h), material);
         mesh.position.copy(pos);
         mesh.rotation.set(rotX, rotY, 0);
@@ -172,7 +134,7 @@ class Maze extends BaseRoom {
         const x1 = gridX(gx1), z1 = gridZ(gz1), x2 = gridX(gx2), z2 = gridZ(gz2);
         const alongX = z1 === z2;
         const len = alongX ? Math.abs(x2 - x1) : Math.abs(z2 - z1);
-        this.#plane(len, INNER_H, v((x1 + x2) / 2, INNER_H / 2, (z1 + z2) / 2), alongX ? 0 : Math.PI / 2, 0, true, this.#stoneMaterial(len, INNER_H));
+        this.#plane(len, INNER_H, v((x1 + x2) / 2, INNER_H / 2, (z1 + z2) / 2), alongX ? 0 : Math.PI / 2, 0, true, this.createStoneMaterial(len, INNER_H));
     }
 
     #setUpMazeWalls() {
@@ -213,7 +175,7 @@ class Maze extends BaseRoom {
         this.initInteractables();
     }
 
-    animate(deltaTime, inputs) {
+    animate(elapsed, deltaTime, inputs) {
         return;
     }
 }
