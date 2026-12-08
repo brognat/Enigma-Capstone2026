@@ -122,6 +122,9 @@ class GameLoop {
         this.movement1 = { forward: 0, right: 0 };
         this.movement2 = { forward: 0, right: 0 };
 
+        // Time limit for the rooms
+        this.time = this.#getRoomTimeLimit();
+
         // Helpful components
         this.timer = new Three.Timer();
         this.timer.connect(document);
@@ -390,6 +393,19 @@ class GameLoop {
         if (this.player2) this.componentMap.set(this.player2.name, this.player2);
 
         this.#syncRoomUI(resolvedConfig);
+    }
+
+    #getRoomTimeLimit() {
+        const time = sessionStorage.getItem("timeLimit");
+
+        if (!time) {
+            console.error("No input recived for time limit. Defaulting to infinity")
+            return -1;
+        }
+
+        if (time === "infinity") return -1;
+
+        return Number(time);
     }
 
     animation() {
