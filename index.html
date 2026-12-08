@@ -74,5 +74,13 @@
       </form>
     </dialog>
     <script type="module" src="./src/website/PlayerSetup.js"></script>
+      <script type="module">
+      import { assetLoader } from "./src/game/core/AssetLoader";
+      
+      // Wait until index.html finishes initial paint, then prepare the cache in the background
+      window.addEventListener("load", () => {
+        assetLoader.preloadForNextPage();
+    });
+  </script>
   </body>
 </html>

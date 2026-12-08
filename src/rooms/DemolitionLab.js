@@ -4,7 +4,7 @@ import PlayerController from "../game/core/PlayerController";
 import BaseRoom from "./BaseRoom";
 
 const ROOM_W = 26, ROOM_D = 16, WALL_H = 6;
-const TILE_W = 2.5, FLOOR_TILE_H = 1.5;
+const FLOOR_TILE_H = 1.5;
 const BACK_Z = -ROOM_D / 2;
 const RAIL_Y = 4, RAIL_Z = -3.5;
 
@@ -18,8 +18,6 @@ const black = mat(0x111111);
 class DemolitionLab extends BaseRoom {
     constructor(canvasWidth, canvasHeight) {
         super(canvasWidth, canvasHeight);
-        // Each stone surface gets its own texture clone so the tile keeps its size.
-        this.stoneSurfaces = [];
         this.build();
     }
 
@@ -29,7 +27,7 @@ class DemolitionLab extends BaseRoom {
         this.#setUpRoomObjects();
         this.#setUpExit();
         this.setUpPlayers();
-        this.#loadStoneTextures();
+        this.loadStoneTextures({ floorTileHeight: FLOOR_TILE_H });
     }
 
     #setUpCameraAndLights() {
@@ -51,7 +49,7 @@ class DemolitionLab extends BaseRoom {
 
     #setUpStructure() {
         // Room floor and walls (front wall omitted so the camera can see in).
-        this.#plane(ROOM_W, ROOM_D, v(0, 0, 0), 0, -Math.PI / 2, this.#stoneMaterial(ROOM_W, ROOM_D, "floor"));
+        this.#plane(ROOM_W, ROOM_D, v(0, 0, 0), 0, -Math.PI / 2, this.createStoneMaterial(ROOM_W, ROOM_D, "floor"));
         this.#plane(ROOM_W, WALL_H, v(0, WALL_H / 2, BACK_Z));
         this.#plane(ROOM_D, WALL_H, v(-ROOM_W / 2, WALL_H / 2, 0), Math.PI / 2);
         this.#plane(ROOM_D, WALL_H, v(ROOM_W / 2, WALL_H / 2, 0), -Math.PI / 2);
@@ -177,8 +175,8 @@ class DemolitionLab extends BaseRoom {
         // Exit: a raised, open-topped enclosure on the right behind a breakable red wall.
         const EX_X0 = 6, EX_X1 = ROOM_W / 2, EX_Z0 = BACK_Z, EX_Z1 = -1.5, EX_H = 2.4;
         const exW = EX_X1 - EX_X0, exD = EX_Z1 - EX_Z0, exCx = (EX_X0 + EX_X1) / 2, exCz = (EX_Z0 + EX_Z1) / 2;
-        this.#box(exW, 0.4, exD, v(exCx, 0.2, exCz), this.#stoneMaterial(exW, exD, "floor"));
-        this.#box(exW, 1.2, 0.3, v(exCx, 1, EX_Z1), this.#stoneMaterial(exW, 1.2)); // front wall, kept low so the exit door stays visible
+        this.#box(exW, 0.4, exD, v(exCx, 0.2, exCz), this.createStoneMaterial(exW, exD, "floor"));
+        this.#box(exW, 1.2, 0.3, v(exCx, 1, EX_Z1), this.createStoneMaterial(exW, 1.2)); // front wall, kept low so the exit door stays visible
         this.#box(0.3, EX_H, exD, v(EX_X0, EX_H / 2 + 0.4, exCz), mat(0xd9444a, { transparent: true, opacity: 0.85 }));
         this.#box(0.5, EX_H + 0.2, exD + 0.2, v(EX_X0 - 0.05, EX_H / 2 + 0.4, exCz), mat(0x8c1d22, { transparent: true, opacity: 0.35 }));
 
@@ -189,13 +187,7 @@ class DemolitionLab extends BaseRoom {
         this.#box(0.12, 0.12, 0.1, v(exCx + 2.1, 0.4 + 1.1, EX_Z0 + 0.22), mat(0xc58b36, { metalness: 0.65, roughness: 0.35 }));
     }
 
-    #stoneMaterial(width, height, type = "wall") {
-        const material = new THREE.MeshStandardMaterial({ color: 0x555555, roughness: 0.9, side: THREE.DoubleSide });
-        this.stoneSurfaces.push({ material, width, height, type });
-        return material;
-    }
-
-    #plane(w, h, pos, rotY = 0, rotX = 0, material = this.#stoneMaterial(w, h)) {
+    #plane(w, h, pos, rotY = 0, rotX = 0, material = this.createStoneMaterial(w, h)) {
         const mesh = new THREE.Mesh(new THREE.PlaneGeometry(w, h), material);
         mesh.position.copy(pos);
         mesh.rotation.set(rotX, rotY, 0);
@@ -211,30 +203,6 @@ class DemolitionLab extends BaseRoom {
         mesh.receiveShadow = true;
         this.scene.add(mesh);
         return mesh;
-    }
-
-    #applyStoneTexture(baseTex, surfaceType, tileHeight) {
-        baseTex.colorSpace = THREE.SRGBColorSpace;
-        for (const { material, width, height, type } of this.stoneSurfaces) {
-            if (type !== surfaceType) continue;
-            const tex = baseTex.clone();
-            tex.wrapS = tex.wrapT = THREE.RepeatWrapping;
-            tex.repeat.set(width / TILE_W, height / tileHeight);
-            material.map = tex;
-            material.color.set(0xffffff);
-            material.needsUpdate = true;
-        }
-    }
-
-    #loadStoneTextures() {
-        const stoneLoader = new THREE.TextureLoader();
-        stoneLoader.load("/textures/Stonewall.png", (texture) => {
-            this.#applyStoneTexture(texture, "floor", FLOOR_TILE_H);
-        }, undefined, (error) => console.error("Unable to load the crane room floor texture.", error));
-        stoneLoader.load("/textures/Stonewalls2.jpg", (texture) => {
-            const tileHeight = TILE_W * texture.image.height / texture.image.width;
-            this.#applyStoneTexture(texture, "wall", tileHeight);
-        }, undefined, (error) => console.error("Unable to load the crane room wall texture.", error));
     }
 
     setUpPlayers() {
@@ -254,7 +222,7 @@ class DemolitionLab extends BaseRoom {
         this.initInteractables();
     }
 
-    animate(deltaTime, inputs) {
+    animate(elapsed, deltaTime, inputs) {
         return;
     }
 }

@@ -3,6 +3,7 @@ import BaseRoom from "./BaseRoom.js";
 import { addOutdoorBackWall } from "./OutdoorBackWall.js";
 import { addOutdoorForest } from "./OutdoorForest.js";
 import UfoEscape from "./UfoEscape.js";
+import { assetLoader } from "../game/core/AssetLoader.js";
 
 const ROOM_W = 36;
 const TERRAIN_W = 160;
@@ -58,14 +59,10 @@ class RiverCrossing extends BaseRoom {
   }
 
   async #buildTexturedScene() {
-    const textureUrl = (fileName) => {
-      return new URL(`/textures/${fileName}`, window.location.origin).href;
-    };
-    const loader = new THREE.TextureLoader();
     const [grassTexture, waterTexture, stoneTexture] = await Promise.all([
-      loader.loadAsync(textureUrl("Grass.png")),
-      loader.loadAsync(textureUrl("Water.png")),
-      loader.loadAsync(textureUrl("Stonewall.png")),
+      assetLoader.loadTexture("/textures/Grass.png"),
+      assetLoader.loadTexture("/textures/Water.png"),
+      assetLoader.loadTexture("/textures/Stonewall.png"),
     ]);
 
     const tiledTexture = (baseTexture, width, height, tileWidth) => {
@@ -206,7 +203,7 @@ class RiverCrossing extends BaseRoom {
       for (let x = 0; x < 128; x++) {
         const grain = Math.round(
           12 * Math.sin(y * 0.65 + 1.5 * Math.sin(x * 0.05)) +
-            5 * Math.sin(y * 2.6 + x * 0.08),
+          5 * Math.sin(y * 2.6 + x * 0.08),
         );
         woodPixels.set(
           [145 + grain, 96 + grain, 52 + grain, 255],
@@ -437,9 +434,10 @@ class RiverCrossing extends BaseRoom {
     wire.name = "pedestal-wall-lamp-wire";
   }
 
-  setUpPlayers() {}
+  setUpPlayers() { }
 
   startEscape() {
+    if (!this.isActive) return false;
     return this.escapeSequence ? this.escapeSequence.start() : false;
   }
 
