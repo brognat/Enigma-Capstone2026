@@ -1,4 +1,6 @@
 import * as THREE from "three";
+import Player from '../game/core/Player';
+import PlayerController from '../game/core/PlayerController';
 import BaseRoom from "./BaseRoom.js";
 import { addOutdoorBackWall } from "./OutdoorBackWall.js";
 import { addOutdoorForest } from "./OutdoorForest.js";
@@ -450,6 +452,9 @@ class RiverCrossing extends BaseRoom {
     mesh2.castShadow = true;
     mesh2.position.set(5, 0.7, -10);
     this.scene.add(mesh2);
+
+    this.setPlayer1(new Player(mesh1, "player1"));
+    this.setPlayer2(new Player(mesh2, "player2"));
   }
 
   startEscape() {
@@ -460,6 +465,13 @@ class RiverCrossing extends BaseRoom {
   enablePhysics(physicsEngine) {
     this.physicsEngine = physicsEngine;
     this.physicsEngine.addScene(this.scene);
+
+    this.player1.enablePhysics(this.physicsEngine);
+    this.player2.enablePhysics(this.physicsEngine);
+
+    this.controller = new PlayerController(this.physicsEngine);
+    this.controller.acticateImpulsesToDynamicBodies(3);
+
     this.initInteractables();
   }
 
