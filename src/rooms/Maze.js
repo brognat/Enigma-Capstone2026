@@ -160,13 +160,30 @@ class Maze extends BaseRoom {
 
     setUpPlayers() {
         // TODO need to set up player spawn for this room
-        // Note since its not inplemnted it thorws a bug in GameLoop
-        return;
+        const geometry = new THREE.CapsuleGeometry(0.3, 1, 8, 8);
+        const materialR = new THREE.MeshStandardMaterial({ color: 0xff0000 });
+        const materialB = new THREE.MeshStandardMaterial({ color: 0x0000ff });
+
+        const mesh1 = new THREE.Mesh(geometry, materialR);
+        mesh1.castShadow = true;
+        mesh1.position.set(-3, 0.7, 7);
+        this.scene.add(mesh1);
+
+        const mesh2 = new THREE.Mesh(geometry, materialB);
+        mesh2.castShadow = true;
+        mesh2.position.set(5, 0.7, 7);
+        this.scene.add(mesh2);
+
+        this.setPlayer1(new Player(mesh1, "player1"));
+        this.setPlayer2(new Player(mesh2, "player2"));
     }
 
     enablePhysics(physicsEngine) {
         this.physicsEngine = physicsEngine;
         this.physicsEngine.addScene(this.scene);
+
+        this.player1.enablePhysics(this.physicsEngine);
+        this.player2.enablePhysics(this.physicsEngine);
 
         this.controller = new PlayerController(this.physicsEngine);
         this.controller.acticateImpulsesToDynamicBodies(3);

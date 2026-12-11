@@ -31,6 +31,8 @@ class RiverCrossing extends BaseRoom {
     this.camera.zoom = 1.25;
     this.camera.updateProjectionMatrix();
 
+    this.setUpPlayers();
+
     this.scene.add(new THREE.HemisphereLight(0xdceeff, 0x746044, 0.9));
     const sun = new THREE.DirectionalLight(0xffefd1, 2.6);
     sun.position.set(-8, 16, 4);
@@ -434,7 +436,21 @@ class RiverCrossing extends BaseRoom {
     wire.name = "pedestal-wall-lamp-wire";
   }
 
-  setUpPlayers() { }
+  setUpPlayers() {
+    const geometry = new THREE.CapsuleGeometry(0.3, 1, 8, 8);
+    const materialR = new THREE.MeshStandardMaterial({ color: 0xff0000 });
+    const materialB = new THREE.MeshStandardMaterial({ color: 0x0000ff });
+
+    const mesh1 = new THREE.Mesh(geometry, materialR);
+    mesh1.castShadow = true;
+    mesh1.position.set(-5, 0.7, -10);
+    this.scene.add(mesh1);
+
+    const mesh2 = new THREE.Mesh(geometry, materialB);
+    mesh2.castShadow = true;
+    mesh2.position.set(5, 0.7, -10);
+    this.scene.add(mesh2);
+  }
 
   startEscape() {
     if (!this.isActive) return false;

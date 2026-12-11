@@ -278,7 +278,19 @@ class ResonanceLab extends BaseRoom {
 
     setUpPlayers() {
         // TODO need to set up player spawn for this room
-        // Note since its not inplemnted it thorws a bug in GameLoop
+        const geometry = new THREE.CapsuleGeometry(0.3, 1, 8, 8);
+        const materialR = new THREE.MeshStandardMaterial({ color: 0xff0000 });
+        const materialB = new THREE.MeshStandardMaterial({ color: 0x0000ff });
+
+        const mesh1 = new THREE.Mesh(geometry, materialR);
+        mesh1.castShadow = true;
+        mesh1.position.set(-5, 0.7, 7);
+        this.scene.add(mesh1);
+
+        const mesh2 = new THREE.Mesh(geometry, materialB);
+        mesh2.castShadow = true;
+        mesh2.position.set(5, 0.7, 7);
+        this.scene.add(mesh2);
         return;
     }
 
