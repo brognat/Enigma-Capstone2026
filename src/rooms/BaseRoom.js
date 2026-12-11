@@ -95,7 +95,7 @@ class BaseRoom {
     }
     
     movePlayers(deltaTime, movements) {
-        if (!this.controller || !this.player1 || !this.player2) return;
+        if (!this.physicsEngine || !this.controller || !this.player1 || !this.player2) return;
 
         const movement1 = movements.movement1;
         const movement2 = movements.movement2;
