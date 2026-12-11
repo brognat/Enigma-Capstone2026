@@ -74,6 +74,9 @@ class ResonanceLab extends BaseRoom {
         this.#plane(HALL_LEN, HALL_H, v(-HALL_W / 2, HALL_H / 2, hallMidZ), Math.PI / 2);
         this.#plane(HALL_LEN, HALL_H, v(HALL_W / 2, HALL_H / 2, hallMidZ), -Math.PI / 2);
         this.#plane(HALL_W, HALL_H, v(0, HALL_H / 2, BACK_Z - HALL_LEN));
+
+        // Front camera-side boundary
+        this.addStaticBoxCollider(ROOM_W, WALL_H, 0.3, v(0, WALL_H / 2, ROOM_D / 2), 0, "front-wall-collider");
     }
 
     #setUpGlassPane() {
@@ -90,6 +93,7 @@ class ResonanceLab extends BaseRoom {
             glassMaterial,
         );
         glassPane.position.set(0, HALL_H / 2, BACK_Z - 0.12);
+        glassPane.userData.physics = { mass: 0, restitution: 0 };
         this.scene.add(glassPane);
     }
 
@@ -110,6 +114,7 @@ class ResonanceLab extends BaseRoom {
             this.speakerBodyMaterial,
         );
         speakerBody.position.set(0, 0.15, 0);
+        speakerBody.userData.physics = { mass: 0, restitution: 0 };
         this.scene.add(speakerBody);
 
         this.speakerCone = new THREE.Mesh(
@@ -175,6 +180,7 @@ class ResonanceLab extends BaseRoom {
         );
         mesh.position.copy(pos);
         mesh.rotation.set(rotX, rotY, 0);
+        mesh.userData.physics = { mass: 0, restitution: 0 }
         this.scene.add(mesh);
     }
 

@@ -34,6 +34,18 @@ export function addResonanceLabObjects(scene) {
             material, 0, 0, 0);
     }
 
+    function addStaticCollider(width, height, depth, x, y, z, name) {
+        const hitbox = new THREE.Mesh(
+            new THREE.BoxGeometry(width, height, depth),
+            new THREE.MeshBasicMaterial({ visible: false }),
+        );
+        hitbox.name = name;
+        hitbox.position.set(x, y, z);
+        hitbox.userData.physics = { mass: 0, restitution: 0 };
+        apparatus.add(hitbox);
+        return hitbox;
+    }
+
     const waterTube = new THREE.Group();
     waterTube.name = "amplitude-water-tube";
     waterTube.position.set(-5, 0, 0.5);
@@ -67,6 +79,7 @@ export function addResonanceLabObjects(scene) {
         box(waterTube, 0.055, 0.48, 0.07, material, x, 1.2, 0.15);
     }
     cable([[-4.4, 0.25, 0.5], [-3.6, 0.08, 1], [-2, 0.06, 0.8], [-0.8, 0.15, 0.3]], amber);
+    addStaticCollider(3.3, 3.1, 1.6, -5, 1.55, 0.5, "amplitude-water-tube-collider");
 
     const string = new THREE.Group();
     string.name = "frequency-tuning-string";
@@ -85,6 +98,7 @@ export function addResonanceLabObjects(scene) {
     tuningPeg.rotation.x = Math.PI / 2;
     box(string, 0.48, 0.13, 0.12, cyan, 1.4, 1.15, 0.35);
     cable([[-1.4, 0.7, 2.6], [-2, 0.08, 2], [-1.3, 0.06, 1], [-0.7, 0.15, 0.5]], cyan);
+    addStaticCollider(3.6, 1.3, 0.9, 0, 0.65, 2.6, "frequency-tuning-string-collider");
 
     const playShape = new THREE.Shape();
     playShape.moveTo(-0.22, -0.32);
