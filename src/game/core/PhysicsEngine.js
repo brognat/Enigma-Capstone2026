@@ -34,8 +34,23 @@ class PhysicsEngine {
             throw new TypeError("The scene parameter must be a THREE.Scene.");
         }
         this.scene = scene;
-        if (this.physics) {
-            this.physics.addScene(this.scene);
+        if (!this.physics) return;
+
+        this.scene.updateMatrixWorld(true);
+        const planeMeshes = [];
+
+        this.scene.traverse((child) => {
+            if (child.isMesh && child.userData.physics && child.geometry?.type === "PlaneGeometry") {
+                this.#addPlaneCollider(child);
+                planeMeshes.push({ mesh: child, physics: child.userData.physics });
+                delete child.userData.physics; // Prevent RapierPhysics.addScene() from logging an error
+            }
+        });
+
+        this.physics.addScene(this.scene);
+
+        for (const { mesh, physics } of planeMeshes) {
+            mesh.userData.physics = physics;
         }
     }
 
@@ -46,7 +61,13 @@ class PhysicsEngine {
     * @param {number} mass - The mass in kg of the mesh.
     * @param {number} restitution - The restitution of the mesh, usually from 0 to 1. Represents how "bouncy" objects are when they collide with each other.
     */
-    addMesh(mesh, mass, restitution) {
+    addMesh(mesh, mass, restitution = 0) {
+        if (mesh.geometry?.type === "PlaneGeometry") {
+            mesh.updateMatrixWorld(true);
+            mesh.userData.physics = { mass, restitution };
+            this.#addPlaneCollider(mesh);
+            return;
+        }
         this.physics.addMesh(mesh, mass, restitution);
     }
 
@@ -57,6 +78,25 @@ class PhysicsEngine {
      */
     removeMesh(mesh) {
         this.physics.removeMesh(mesh);
+    }
+
+    #addPlaneCollider(mesh) {
+        const { width = 1, height = 1 } = mesh.geometry.parameters;
+        const pos = new THREE.Vector3();
+        const quat = new THREE.Quaternion();
+        const scale = new THREE.Vector3();
+
+        mesh.getWorldPosition(pos);
+        mesh.getWorldQuaternion(quat);
+        mesh.getWorldScale(scale);
+
+        const colliderDesc = this.RAPIER.ColliderDesc
+            .cuboid((width * scale.x) / 2, (height * scale.y) / 2, 0.05)
+            .setTranslation(pos.x, pos.y, pos.z)
+            .setRotation({ x: quat.x, y: quat.y, z: quat.z, w: quat.w })
+            .setRestitution(mesh.userData.physics?.restitution ?? 0);
+
+        mesh.userData.collider = this.world.createCollider(colliderDesc);
     }
 }
 

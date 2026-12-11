@@ -133,7 +133,6 @@ class GameLoop {
 
         this.addEventListeners();
         this.loadRooms();
-        this.initPhysics();
     }
 
     #syncRoomUI(config) {
@@ -197,20 +196,20 @@ class GameLoop {
         }
     }
 
-    async initPhysics() {
+    async enableRoomPhysics(room) {
+        if (!room || room.physicsEngine || room._initializingPhysics) return;
+        room.initializingPhysics = true;
+
         try {
             const physicsEngine = new PhysicsEngine();
             await physicsEngine.init();
 
-            this.physicsEngine = physicsEngine;
-            this.eventQueue = new this.physicsEngine.RAPIER.EventQueue(true);
-
-            // Enable physics on whichever room is currently active
-            if (this.room && !this.room.physicsEngine) {
-                this.room.enablePhysics(this.physicsEngine);
-            }
+            room.eventQueue = new physicsEngine.RAPIER.EventQueue(true);
+            room.enablePhysics(physicsEngine);
         } catch (error) {
             this.#showRoomError(`Failed to initialize physics: ${error.message}`);
+        } finally {
+            room.initializingPhysics = false;
         }
     }
 
@@ -359,8 +358,8 @@ class GameLoop {
             this.room.isActive = false;
         }
 
-        if (this.physicsEngine && !room.physicsEngine) {
-            room.enablePhysics(this.physicsEngine);
+        if (!room.physicsEngine) {
+            this.enableRoomPhysics(room);
         }
 
         const resolvedConfig =
@@ -417,8 +416,11 @@ class GameLoop {
         const delta = this.timer.getDelta();
         const elapsed = this.timer.getElapsed();
 
-        // Step physics and process collisions once Rapier is initialized
-        if (this.physicsEngine && this.eventQueue) {
+        // Step ONLY the active room's dedicated physics world
+        const activePhysics = this.room.physicsEngine;
+        const activeQueue = this.room.eventQueue;
+
+        if (activePhysics && activeQueue) {
             if (this.player1 && this.player2) {
                 this.room.movePlayers(delta, {
                     movement1: this.movement1,
@@ -426,11 +428,11 @@ class GameLoop {
                 });
             }
 
-            this.physicsEngine.world.step(this.eventQueue);
+            activePhysics.world.step(activeQueue);
 
-            this.eventQueue.drainCollisionEvents((handle1, handle2, started) => {
-                const data1 = this.physicsEngine.world.getCollider(handle1)?.userData;
-                const data2 = this.physicsEngine.world.getCollider(handle2)?.userData;
+            activeQueue.drainCollisionEvents((handle1, handle2, started) => {
+                const data1 = activePhysics.world.getCollider(handle1)?.userData;
+                const data2 = activePhysics.world.getCollider(handle2)?.userData;
                 if (!data1?.name || !data2?.name) return;
 
                 const isFirst = data1.name.includes("player");

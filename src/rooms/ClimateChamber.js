@@ -1,4 +1,6 @@
 import * as THREE from "three";
+import Player from '../game/core/Player';
+import PlayerController from '../game/core/PlayerController';
 import BaseRoom from "./BaseRoom";
 import { addOutdoorBackWall } from "./OutdoorBackWall.js";
 import { addOutdoorForest } from "./OutdoorForest.js";
@@ -44,6 +46,7 @@ class ClimateChamber extends BaseRoom {
     this.#buildVictor();
     this.#buildMaterialPiles();
     this.#buildTemperatureDisplay();
+    this.setUpPlayers();
     this.#loadTextures();
   }
 
@@ -55,6 +58,7 @@ class ClimateChamber extends BaseRoom {
     floor.name = "greenhouse-floor";
     floor.rotation.x = -Math.PI / 2;
     floor.receiveShadow = true;
+    floor.userData.physics = { mass: 0, restitution: 0 };
     this.scene.add(floor);
     const border = 8;
     const outerWidth = ROOM_W + border * 2;
@@ -118,6 +122,7 @@ class ClimateChamber extends BaseRoom {
           addPlant(bed, 0.3, 0.3, plantZ + 0.2);
         }
         this.scene.add(bed);
+        this.addStaticBoxCollider(1.8, 1.0, 3.4, new THREE.Vector3(x, 0.5, z), 0, "soil-planter-collider");
       }
     }
 
@@ -141,6 +146,7 @@ class ClimateChamber extends BaseRoom {
       pot.add(dirt);
       addPlant(pot, 0, 0.61, 0);
       this.scene.add(pot);
+      this.addStaticBoxCollider(1.1, 1.2, 1.1, new THREE.Vector3(x, 0.6, -6.7), 0, "terracotta-pot-collider");
     }
   }
 
@@ -216,6 +222,11 @@ class ClimateChamber extends BaseRoom {
       }
       this.scene.add(wall);
     }
+
+    this.addStaticBoxCollider(0.2, WALL_H, ROOM_D, new THREE.Vector3(-ROOM_W / 2, WALL_H / 2, 0), 0, "left-glass-wall-collider");
+    this.addStaticBoxCollider(0.2, WALL_H, ROOM_D, new THREE.Vector3(ROOM_W / 2, WALL_H / 2, 0), 0, "right-glass-wall-collider");
+    this.addStaticBoxCollider(ROOM_W, WALL_H, 0.3, new THREE.Vector3(0, WALL_H / 2, BACK_Z), 0, "back-wall-collider");
+    this.addStaticBoxCollider(ROOM_W, WALL_H, 0.3, new THREE.Vector3(0, WALL_H / 2, ROOM_D / 2), 0, "front-wall-collider");
   }
 
   #buildVictor() {
@@ -279,6 +290,7 @@ class ClimateChamber extends BaseRoom {
     }
 
     this.scene.add(victor);
+    this.addStaticBoxCollider(0.8, 1.8, 0.5, new THREE.Vector3(0, 0.9, -1), 0, "victor-collider");
   }
 
   #updateVictorHeadLight(temperature) {
@@ -387,6 +399,10 @@ class ClimateChamber extends BaseRoom {
           x, y + 0.078, -0.5 + thread * 0.2);
       }
     }
+
+    this.addStaticBoxCollider(2.1, 0.6, 1.4, new THREE.Vector3(-7, 0.3, 2.5), 0, "aluminum-pile-collider");
+    this.addStaticBoxCollider(1.9, 0.85, 1.4, new THREE.Vector3(-4.3, 0.425, 2.5), 0, "tarp-pile-collider");
+    this.addStaticBoxCollider(1.9, 0.5, 1.3, new THREE.Vector3(-1.6, 0.25, 2.5), 0, "shade-cloth-pile-collider");
   }
 
   #buildTemperatureDisplay() {
@@ -475,11 +491,35 @@ class ClimateChamber extends BaseRoom {
       });
   }
 
-  setUpPlayers() {}
+  setUpPlayers() {
+    const geometry = new THREE.CapsuleGeometry(0.3, 1, 8, 8);
+    const materialR = new THREE.MeshStandardMaterial({ color: 0xff0000 });
+    const materialB = new THREE.MeshStandardMaterial({ color: 0x0000ff });
+
+    const mesh1 = new THREE.Mesh(geometry, materialR);
+    mesh1.castShadow = true;
+    mesh1.position.set(-5, 0.7, 7);
+    this.scene.add(mesh1);
+
+    const mesh2 = new THREE.Mesh(geometry, materialB);
+    mesh2.castShadow = true;
+    mesh2.position.set(5, 0.7, 7);
+    this.scene.add(mesh2);
+
+    this.setPlayer1(new Player(mesh1, "player1"));
+    this.setPlayer2(new Player(mesh2, "player2"));
+  }
 
   enablePhysics(physicsEngine) {
     this.physicsEngine = physicsEngine;
     this.physicsEngine.addScene(this.scene);
+
+    this.player1.enablePhysics(this.physicsEngine);
+    this.player2.enablePhysics(this.physicsEngine);
+
+    this.controller = new PlayerController(this.physicsEngine);
+    this.controller.acticateImpulsesToDynamicBodies(3);
+
     this.initInteractables();
   }
 

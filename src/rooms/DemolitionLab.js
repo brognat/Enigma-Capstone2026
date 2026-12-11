@@ -53,6 +53,9 @@ class DemolitionLab extends BaseRoom {
         this.#plane(ROOM_W, WALL_H, v(0, WALL_H / 2, BACK_Z));
         this.#plane(ROOM_D, WALL_H, v(-ROOM_W / 2, WALL_H / 2, 0), Math.PI / 2);
         this.#plane(ROOM_D, WALL_H, v(ROOM_W / 2, WALL_H / 2, 0), -Math.PI / 2);
+
+        // Front camera-side boundary
+        this.addStaticBoxCollider(ROOM_W, WALL_H, 0.3, v(0, WALL_H / 2, ROOM_D / 2), 0, "front-wall-collider");
     }
 
     #setUpRoomObjects() {
@@ -83,6 +86,7 @@ class DemolitionLab extends BaseRoom {
         const ball = new THREE.Mesh(new THREE.SphereGeometry(BALL_R, 32, 24), mat(0x2a2a2e, { metalness: 0.7, roughness: 0.35 }));
         ball.position.set(CRANE_X, BALL_Y, craneZ);
         ball.castShadow = true;
+        ball.userData.physics = { mass: 0, restitution: 0.2 };
         this.scene.add(ball);
 
         // Crane controller: a small console on legs with a blue screen, next to the crane.
@@ -193,6 +197,7 @@ class DemolitionLab extends BaseRoom {
         mesh.rotation.set(rotX, rotY, 0);
         mesh.receiveShadow = true;
         this.scene.add(mesh);
+        mesh.userData.physics = { mass: 0, restitution: 0 }
         return mesh;
     }
 
@@ -202,18 +207,36 @@ class DemolitionLab extends BaseRoom {
         mesh.castShadow = true;
         mesh.receiveShadow = true;
         this.scene.add(mesh);
+        mesh.userData.physics = { mass: 0, restitution: 0 }
         return mesh;
     }
 
     setUpPlayers() {
         // TODO need to set up player spawn for this room
-        // Note since its not implemented it throws a bug in GameLoop
-        return;
+        const geometry = new THREE.CapsuleGeometry(0.3, 1, 8, 8);
+        const materialR = new THREE.MeshStandardMaterial({ color: 0xff0000 });
+        const materialB = new THREE.MeshStandardMaterial({ color: 0x0000ff });
+
+        const mesh1 = new THREE.Mesh(geometry, materialR);
+        mesh1.castShadow = true;
+        mesh1.position.set(-5, 0.7, 7);
+        this.scene.add(mesh1);
+
+        const mesh2 = new THREE.Mesh(geometry, materialB);
+        mesh2.castShadow = true;
+        mesh2.position.set(5, 0.7, 7);
+        this.scene.add(mesh2);
+        
+        this.setPlayer1(new Player(mesh1, "player1"));
+        this.setPlayer2(new Player(mesh2, "player2"));
     }
 
     enablePhysics(physicsEngine) {
         this.physicsEngine = physicsEngine;
         this.physicsEngine.addScene(this.scene);
+
+        this.player1.enablePhysics(this.physicsEngine);
+        this.player2.enablePhysics(this.physicsEngine);
 
         this.controller = new PlayerController(this.physicsEngine);
         this.controller.acticateImpulsesToDynamicBodies(3);
