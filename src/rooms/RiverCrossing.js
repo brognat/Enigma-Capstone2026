@@ -1,4 +1,6 @@
 import * as THREE from "three";
+import Player from '../game/core/Player';
+import PlayerController from '../game/core/PlayerController';
 import BaseRoom from "./BaseRoom.js";
 import { addOutdoorBackWall } from "./OutdoorBackWall.js";
 import { addOutdoorForest } from "./OutdoorForest.js";
@@ -30,6 +32,8 @@ class RiverCrossing extends BaseRoom {
     this.camera.lookAt(0, 0, -3);
     this.camera.zoom = 1.25;
     this.camera.updateProjectionMatrix();
+
+    this.setUpPlayers();
 
     this.scene.add(new THREE.HemisphereLight(0xdceeff, 0x746044, 0.9));
     const sun = new THREE.DirectionalLight(0xffefd1, 2.6);
@@ -175,6 +179,17 @@ class RiverCrossing extends BaseRoom {
     stream(-STREAM_Z, 1, 0);
     stream(STREAM_Z, -1, 1.7);
 
+    // Front, left, and right arena walls (back wall is handled by OutdoorBackWall.js)
+    this.addStaticBoxCollider(ROOM_W, WALL_H, 0.3, new THREE.Vector3(0, WALL_H / 2, ROOM_D / 2), 0, "front-wall-collider");
+    this.addStaticBoxCollider(0.3, WALL_H, ROOM_D, new THREE.Vector3(-ROOM_W / 2, WALL_H / 2, 0), 0, "left-wall-collider");
+    this.addStaticBoxCollider(0.3, WALL_H, ROOM_D, new THREE.Vector3(ROOM_W / 2, WALL_H / 2, 0), 0, "right-wall-collider");
+
+    // Stream blockers (remove with once a raft is placed)
+    // this.streamColliders = [
+    //   this.addStaticBoxCollider(ROOM_W, WALL_H, STREAM_D, new THREE.Vector3(0, WALL_H / 2, -STREAM_Z), 0, "upper-stream-blocker"),
+    //   this.addStaticBoxCollider(ROOM_W, WALL_H, STREAM_D, new THREE.Vector3(0, WALL_H / 2, STREAM_Z), 0, "lower-stream-blocker"),
+    // ];
+
     this.#buildDocks();
     this.#buildChallengeObjects();
     const destination = this.scene.getObjectByName("third-island-jewel-pedestal");
@@ -249,6 +264,8 @@ class RiverCrossing extends BaseRoom {
           }
         }
         this.scene.add(group);
+
+        this.addStaticBoxCollider(2.4, 0.9, 1.35, new THREE.Vector3(group.position.x, 0.45, group.position.z), 0, `${group.name}-collider`);
       }
     }
   }
@@ -292,6 +309,7 @@ class RiverCrossing extends BaseRoom {
       const log = mesh(logs, new THREE.CylinderGeometry(0.16, 0.18, 1.7, 16),
         [bark, wood, wood], x, 0.18, z);
       log.rotation.set(Math.PI / 2, 0, angle);
+      log.userData.physics = { mass: 0, restitution: 0 }
     }
 
     const planks = group("raft-material-planks", -14, BACK_Z + 1.1);
@@ -321,6 +339,7 @@ class RiverCrossing extends BaseRoom {
     }
     for (const supply of [planks, foamBlocks, metalSheets, lashings]) {
       supply.scale.setScalar(0.65);
+      this.addStaticBoxCollider(1.4, 0.5, 1.6, new THREE.Vector3(supply.position.x, 0.25, supply.position.z), 0, `${supply.name}-collider`);
     }
 
     const workbench = group("raft-workbench", -3.8, BACK_Z + 1.2);
@@ -336,6 +355,7 @@ class RiverCrossing extends BaseRoom {
     box(workbench, 3.1, 0.18, 0.12, bark, 0, 0.85, -0.6);
     box(workbench, 0.1, 0.07, 0.65, wood, -0.65, 1.465, 0.3);
     box(workbench, 0.4, 0.16, 0.18, metal, -0.65, 1.51, -0.02);
+    this.addStaticBoxCollider(3.4, 1.5, 1.5, new THREE.Vector3(workbench.position.x, 0.75, workbench.position.z), 0, "workbench-collider");
 
     const rimShape = new THREE.Shape();
     rimShape.absarc(0, 0, 2.04, 0, Math.PI * 2, false);
@@ -387,6 +407,7 @@ class RiverCrossing extends BaseRoom {
     const glow = new THREE.PointLight(0xff1025, 10, 9, 2);
     glow.name = "jewel-red-glow";
     jewel.add(glow);
+    this.addStaticBoxCollider(1.6, 2.4, 1.6, new THREE.Vector3(artifact.position.x, 1.2, artifact.position.z), 0, "jewel-pedestal-collider");
 
     const lamp = new THREE.Group();
     lamp.name = "pedestal-wall-lamp";
@@ -419,6 +440,7 @@ class RiverCrossing extends BaseRoom {
     destinationLight.name = "third-island-gem-light";
     destinationLight.position.set(0, 0.85, 0.9);
     destination.add(destinationLight);
+    this.addStaticBoxCollider(1.6, 1.6, 1.6, new THREE.Vector3(destination.position.x, 0.8, destination.position.z), 0, "destination-pedestal-collider");
 
     const wirePoints = [
       [0.58, 0.85, 0], [0.95, 0.85, 0], [0.95, 0.85, -0.7],
@@ -434,7 +456,24 @@ class RiverCrossing extends BaseRoom {
     wire.name = "pedestal-wall-lamp-wire";
   }
 
-  setUpPlayers() { }
+  setUpPlayers() {
+    const geometry = new THREE.CapsuleGeometry(0.3, 1, 8, 8);
+    const materialR = new THREE.MeshStandardMaterial({ color: 0xff0000 });
+    const materialB = new THREE.MeshStandardMaterial({ color: 0x0000ff });
+
+    const mesh1 = new THREE.Mesh(geometry, materialR);
+    mesh1.castShadow = true;
+    mesh1.position.set(-5, 0.7, -10);
+    this.scene.add(mesh1);
+
+    const mesh2 = new THREE.Mesh(geometry, materialB);
+    mesh2.castShadow = true;
+    mesh2.position.set(5, 0.7, -10);
+    this.scene.add(mesh2);
+
+    this.setPlayer1(new Player(mesh1, "player1"));
+    this.setPlayer2(new Player(mesh2, "player2"));
+  }
 
   startEscape() {
     if (!this.isActive) return false;
@@ -444,6 +483,13 @@ class RiverCrossing extends BaseRoom {
   enablePhysics(physicsEngine) {
     this.physicsEngine = physicsEngine;
     this.physicsEngine.addScene(this.scene);
+
+    this.player1.enablePhysics(this.physicsEngine);
+    this.player2.enablePhysics(this.physicsEngine);
+
+    this.controller = new PlayerController(this.physicsEngine);
+    this.controller.acticateImpulsesToDynamicBodies(3);
+
     this.initInteractables();
   }
 

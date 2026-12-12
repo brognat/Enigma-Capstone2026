@@ -93,9 +93,9 @@ class BaseRoom {
         this.canvasWidth = width;
         this.canvasHeight = height;
     }
-    
+
     movePlayers(deltaTime, movements) {
-        if (!this.controller || !this.player1 || !this.player2) return;
+        if (!this.physicsEngine || !this.controller || !this.player1 || !this.player2) return;
 
         const movement1 = movements.movement1;
         const movement2 = movements.movement2;
@@ -151,6 +151,19 @@ class BaseRoom {
         } else {
             mesh.userData.physics = { mass, restitution };
         }
+    }
+
+    addStaticBoxCollider(width, height, depth, position, rotY = 0, name = "") {
+        const hitbox = new THREE.Mesh(
+            new THREE.BoxGeometry(width, height, depth),
+            new THREE.MeshBasicMaterial({ visible: false }),
+        );
+        hitbox.position.copy(position);
+        hitbox.rotation.y = rotY;
+        if (name) hitbox.name = name;
+        this.registerPhysicsMesh(hitbox, 0, 0);
+        this.scene.add(hitbox);
+        return hitbox;
     }
 
     random(min, max) {

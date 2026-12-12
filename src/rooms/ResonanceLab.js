@@ -74,6 +74,9 @@ class ResonanceLab extends BaseRoom {
         this.#plane(HALL_LEN, HALL_H, v(-HALL_W / 2, HALL_H / 2, hallMidZ), Math.PI / 2);
         this.#plane(HALL_LEN, HALL_H, v(HALL_W / 2, HALL_H / 2, hallMidZ), -Math.PI / 2);
         this.#plane(HALL_W, HALL_H, v(0, HALL_H / 2, BACK_Z - HALL_LEN));
+
+        // Front camera-side boundary
+        this.addStaticBoxCollider(ROOM_W, WALL_H, 0.3, v(0, WALL_H / 2, ROOM_D / 2), 0, "front-wall-collider");
     }
 
     #setUpGlassPane() {
@@ -90,6 +93,7 @@ class ResonanceLab extends BaseRoom {
             glassMaterial,
         );
         glassPane.position.set(0, HALL_H / 2, BACK_Z - 0.12);
+        glassPane.userData.physics = { mass: 0, restitution: 0 };
         this.scene.add(glassPane);
     }
 
@@ -110,6 +114,7 @@ class ResonanceLab extends BaseRoom {
             this.speakerBodyMaterial,
         );
         speakerBody.position.set(0, 0.15, 0);
+        speakerBody.userData.physics = { mass: 0, restitution: 0 };
         this.scene.add(speakerBody);
 
         this.speakerCone = new THREE.Mesh(
@@ -175,6 +180,7 @@ class ResonanceLab extends BaseRoom {
         );
         mesh.position.copy(pos);
         mesh.rotation.set(rotX, rotY, 0);
+        mesh.userData.physics = { mass: 0, restitution: 0 }
         this.scene.add(mesh);
     }
 
@@ -278,13 +284,30 @@ class ResonanceLab extends BaseRoom {
 
     setUpPlayers() {
         // TODO need to set up player spawn for this room
-        // Note since its not inplemnted it thorws a bug in GameLoop
-        return;
+        const geometry = new THREE.CapsuleGeometry(0.3, 1, 8, 8);
+        const materialR = new THREE.MeshStandardMaterial({ color: 0xff0000 });
+        const materialB = new THREE.MeshStandardMaterial({ color: 0x0000ff });
+
+        const mesh1 = new THREE.Mesh(geometry, materialR);
+        mesh1.castShadow = true;
+        mesh1.position.set(-5, 0.7, 7);
+        this.scene.add(mesh1);
+
+        const mesh2 = new THREE.Mesh(geometry, materialB);
+        mesh2.castShadow = true;
+        mesh2.position.set(5, 0.7, 7);
+        this.scene.add(mesh2);
+
+        this.setPlayer1(new Player(mesh1, "player1"));
+        this.setPlayer2(new Player(mesh2, "player2"));
     }
 
     enablePhysics(physicsEngine) {
         this.physicsEngine = physicsEngine;
         this.physicsEngine.addScene(this.scene);
+
+        this.player1.enablePhysics(this.physicsEngine);
+        this.player2.enablePhysics(this.physicsEngine);
 
         this.controller = new PlayerController(this.physicsEngine);
         this.controller.acticateImpulsesToDynamicBodies(3);

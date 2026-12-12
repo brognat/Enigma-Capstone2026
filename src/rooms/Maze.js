@@ -56,6 +56,9 @@ class Maze extends BaseRoom {
         this.#plane(ROOM_W, ROOM_D, v(0, 0, 0), 0, -Math.PI / 2, false, this.createStoneMaterial(ROOM_W, ROOM_D, "floor"));
         this.#plane(ROOM_D, WALL_H, v(-ROOM_W / 2, WALL_H / 2, 0), Math.PI / 2);
         this.#plane(ROOM_D, WALL_H, v(ROOM_W / 2, WALL_H / 2, 0), -Math.PI / 2);
+
+        // Front camera-side boundary
+        this.addStaticBoxCollider(ROOM_W, WALL_H, 0.3, v(0, WALL_H / 2, ROOM_D / 2), 0, "front-wall-collider");
     }
 
     #setUpExitsAndHallways() {
@@ -98,6 +101,7 @@ class Maze extends BaseRoom {
         mesh.rotation.set(rotX, rotY, 0);
         mesh.receiveShadow = true;
         mesh.castShadow = castShadow;
+        mesh.userData.physics = { mass: 0, restitution: 0 }
         this.scene.add(mesh);
     }
 
@@ -107,6 +111,7 @@ class Maze extends BaseRoom {
         mesh.castShadow = true;
         mesh.receiveShadow = true;
         this.scene.add(mesh);
+        return mesh;
     }
 
     #addHallDoor(x, z) {
@@ -115,6 +120,9 @@ class Maze extends BaseRoom {
         const wood = new THREE.MeshStandardMaterial({ color: 0x654229, roughness: 0.85 });
         const frame = new THREE.MeshStandardMaterial({ color: 0x34251a, roughness: 0.9 });
         const brass = new THREE.MeshStandardMaterial({ color: 0xc58b36, metalness: 0.65, roughness: 0.35 });
+
+        const doorBacking = this.#doorPiece(doorWidth, doorHeight, 0.16, x, doorHeight / 2, z, frame);
+        doorBacking.userData.physics = { mass: 0, restitution: 0 };
 
         this.#doorPiece(doorWidth, doorHeight, 0.16, x, doorHeight / 2, z, frame);
         for (let i = 0; i < 6; i++) {
@@ -160,13 +168,30 @@ class Maze extends BaseRoom {
 
     setUpPlayers() {
         // TODO need to set up player spawn for this room
-        // Note since its not inplemnted it thorws a bug in GameLoop
-        return;
+        const geometry = new THREE.CapsuleGeometry(0.3, 1, 8, 8);
+        const materialR = new THREE.MeshStandardMaterial({ color: 0xff0000 });
+        const materialB = new THREE.MeshStandardMaterial({ color: 0x0000ff });
+
+        const mesh1 = new THREE.Mesh(geometry, materialR);
+        mesh1.castShadow = true;
+        mesh1.position.set(-3, 0.7, 7);
+        this.scene.add(mesh1);
+
+        const mesh2 = new THREE.Mesh(geometry, materialB);
+        mesh2.castShadow = true;
+        mesh2.position.set(5, 0.7, 7);
+        this.scene.add(mesh2);
+
+        this.setPlayer1(new Player(mesh1, "player1"));
+        this.setPlayer2(new Player(mesh2, "player2"));
     }
 
     enablePhysics(physicsEngine) {
         this.physicsEngine = physicsEngine;
         this.physicsEngine.addScene(this.scene);
+
+        this.player1.enablePhysics(this.physicsEngine);
+        this.player2.enablePhysics(this.physicsEngine);
 
         this.controller = new PlayerController(this.physicsEngine);
         this.controller.acticateImpulsesToDynamicBodies(3);

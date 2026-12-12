@@ -22,6 +22,7 @@ export function addOutdoorBackWall(
     mesh.position.set(x, y, backZ);
     mesh.castShadow = true;
     mesh.receiveShadow = true;
+    mesh.userData.physics = { mass: 0, restitution: 0 };
     scene.add(mesh);
   };
   addWall(sideWidth, wallHeight, -(DOOR_W + sideWidth) / 2, wallHeight / 2);
@@ -115,7 +116,12 @@ export function addOutdoorBackWall(
     mesh.castShadow = true;
     mesh.receiveShadow = true;
     scene.add(mesh);
+    return mesh;
   };
+
+  const doorBacking = doorPiece(DOOR_W, DOOR_H, 0.16, 0, DOOR_H / 2, backZ, frame);
+  doorBacking.userData.physics = { mass: 0, restitution: 0 };
+
   doorPiece(DOOR_W, DOOR_H, 0.16, 0, DOOR_H / 2, backZ, frame);
   for (let i = 0; i < 6; i++) {
     doorPiece(
