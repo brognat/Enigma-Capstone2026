@@ -8,6 +8,7 @@ const INNER_H = 2.5; // maze walls are lower than the outer walls so the camera 
 const HALL_W = 4, HALL_H = 4, HALL_LEN = 8;
 const CELL = 2; // world size of one maze grid cell
 const BACK_Z = -ROOM_D / 2;
+const DOOR_COOP_WINDOW_SEC = 2; // seconds both players have to interact with the same door
 
 const v = (x, y, z) => new THREE.Vector3(x, y, z);
 
@@ -19,6 +20,7 @@ const gridZ = (gz) => BACK_Z + gz * CELL;
 class Maze extends BaseRoom {
     constructor(canvasWidth, canvasHeight) {
         super(canvasWidth, canvasHeight);
+        this.doorMap = new Map();
         this.build();
     }
 
@@ -62,13 +64,13 @@ class Maze extends BaseRoom {
     }
 
     #setUpExitsAndHallways() {
-        // Four exits in the back wall; each hallway gets its own light color.
+        // Four exits in the back wall ordered left-to-right; each hallway gets its own light color and target room.
         const gapW = (ROOM_W - 4 * HALL_W) / 5;
         const exits = [
-            { x: -ROOM_W / 2 + gapW + HALL_W / 2, color: 0xff3344 },
-            { x: -ROOM_W / 2 + gapW * 2 + HALL_W * 1.5, color: 0xffc928 },
-            { x: -ROOM_W / 2 + gapW * 3 + HALL_W * 2.5, color: 0x20d8ff },
-            { x: -ROOM_W / 2 + gapW * 4 + HALL_W * 3.5, color: 0xc13cff },
+            { x: -ROOM_W / 2 + gapW + HALL_W / 2, color: 0xff3344, slug: "resonance" },
+            { x: -ROOM_W / 2 + gapW * 2 + HALL_W * 1.5, color: 0xffc928, slug: "demolition" },
+            { x: -ROOM_W / 2 + gapW * 3 + HALL_W * 2.5, color: 0x20d8ff, slug: "climate" },
+            { x: -ROOM_W / 2 + gapW * 4 + HALL_W * 3.5, color: 0xc13cff, slug: "river" },
         ];
 
         // Back wall sections between the exits and along both sides, plus the lintel above each opening.
@@ -81,13 +83,13 @@ class Maze extends BaseRoom {
         const hallMidZ = BACK_Z - HALL_LEN / 2;
         const hallBackZ = BACK_Z - HALL_LEN;
 
-        for (const { x, color } of exits) {
+        for (const { x, color, slug } of exits) {
             this.#plane(HALL_W, WALL_H - HALL_H, v(x, HALL_H + (WALL_H - HALL_H) / 2, BACK_Z));
             this.#plane(HALL_W, HALL_LEN, v(x, 0, hallMidZ), 0, -Math.PI / 2, false, this.createStoneMaterial(HALL_W, HALL_LEN, "floor"));
             this.#plane(HALL_LEN, HALL_H, v(x - HALL_W / 2, HALL_H / 2, hallMidZ), Math.PI / 2);
             this.#plane(HALL_LEN, HALL_H, v(x + HALL_W / 2, HALL_H / 2, hallMidZ), -Math.PI / 2);
             this.#plane(HALL_W, HALL_H, v(x, HALL_H / 2, hallBackZ));
-            this.#addHallDoor(x, hallBackZ);
+            this.#addHallDoor(x, hallBackZ, slug);
 
             const hallLight = new THREE.PointLight(color, 30, 20);
             hallLight.position.set(x, 3, BACK_Z - HALL_LEN + 2);
@@ -101,7 +103,7 @@ class Maze extends BaseRoom {
         mesh.rotation.set(rotX, rotY, 0);
         mesh.receiveShadow = true;
         mesh.castShadow = castShadow;
-        mesh.userData.physics = { mass: 0, restitution: 0 }
+        mesh.userData.physics = { mass: 0, restitution: 0 };
         this.scene.add(mesh);
     }
 
@@ -114,7 +116,7 @@ class Maze extends BaseRoom {
         return mesh;
     }
 
-    #addHallDoor(x, z) {
+    #addHallDoor(x, z, slug) {
         const doorWidth = 3;
         const doorHeight = HALL_H;
         const wood = new THREE.MeshStandardMaterial({ color: 0x654229, roughness: 0.85 });
@@ -122,20 +124,29 @@ class Maze extends BaseRoom {
         const brass = new THREE.MeshStandardMaterial({ color: 0xc58b36, metalness: 0.65, roughness: 0.35 });
 
         const doorBacking = this.#doorPiece(doorWidth, doorHeight, 0.16, x, doorHeight / 2, z, frame);
-        doorBacking.userData.physics = { mass: 0, restitution: 0 };
+        this.registerInteractable(doorBacking, `door-${slug}`);
 
-        this.#doorPiece(doorWidth, doorHeight, 0.16, x, doorHeight / 2, z, frame);
         for (let i = 0; i < 6; i++) {
             this.#doorPiece(0.48, doorHeight - 0.12, 0.12, x - 1.25 + i * 0.5, doorHeight / 2, z + 0.1, wood);
         }
         this.#doorPiece(0.2, doorHeight, 0.3, x - doorWidth / 2, doorHeight / 2, z + 0.1, frame);
         this.#doorPiece(0.2, doorHeight, 0.3, x + doorWidth / 2, doorHeight / 2, z + 0.1, frame);
         this.#doorPiece(doorWidth + 0.2, 0.2, 0.3, x, doorHeight - 0.1, z + 0.1, frame);
+
         const handle = new THREE.Mesh(new THREE.SphereGeometry(0.1, 16, 8), brass);
         handle.position.set(x + 1, 1.8, z + 0.25);
         handle.castShadow = true;
         handle.receiveShadow = true;
         this.scene.add(handle);
+
+        this.doorMap.set(`door-${slug}`, {
+            slug,
+            used: false,
+            interactions: {
+                player1: null,
+                player2: null,
+            },
+        });
     }
 
     #mazeWall(gx1, gz1, gx2, gz2) {
@@ -163,23 +174,21 @@ class Maze extends BaseRoom {
         this.#mazeWall(8, 4, 8, 6);
         this.#mazeWall(1, 6, 1, 8);
         this.#mazeWall(6, 6, 6, 8);
-
     }
 
     setUpPlayers() {
-        // TODO need to set up player spawn for this room
         const geometry = new THREE.CapsuleGeometry(0.3, 1, 8, 8);
         const materialR = new THREE.MeshStandardMaterial({ color: 0xff0000 });
         const materialB = new THREE.MeshStandardMaterial({ color: 0x0000ff });
 
         const mesh1 = new THREE.Mesh(geometry, materialR);
         mesh1.castShadow = true;
-        mesh1.position.set(-3, 0.7, 7);
+        mesh1.position.set(-3, 0.9, 7);
         this.scene.add(mesh1);
 
         const mesh2 = new THREE.Mesh(geometry, materialB);
         mesh2.castShadow = true;
-        mesh2.position.set(5, 0.7, 7);
+        mesh2.position.set(5, 0.9, 7);
         this.scene.add(mesh2);
 
         this.setPlayer1(new Player(mesh1, "player1"));
@@ -196,8 +205,38 @@ class Maze extends BaseRoom {
         this.controller = new PlayerController(this.physicsEngine);
         this.controller.acticateImpulsesToDynamicBodies(3);
 
-        // Make all intercatble objects that were waiting on the physics engine interactable
+        // Make all interactable objects that were waiting on the physics engine interactable
         this.initInteractables();
+    }
+
+    interact(playerName, actionType) {
+        // Player 1 uses 'e' (actionType 0); Player 2 uses '/' (actionType 1)
+        const isValidAction =
+            (playerName === "player1" && actionType === 0) ||
+            (playerName === "player2" && actionType === 1);
+        if (!isValidAction) return null;
+
+        const player = playerName === "player1" ? this.player1 : this.player2;
+        const target = player?.getInRange().at(0);
+        if (!target || !this.doorMap.has(target)) return null;
+
+        const doorState = this.doorMap.get(target);
+        if (doorState.used) return null;
+
+        const now = performance.now();
+        doorState.interactions[playerName] = now;
+
+        const { player1: p1Time, player2: p2Time } = doorState.interactions;
+        const windowMs = DOOR_COOP_WINDOW_SEC * 1000;
+
+        if (p1Time !== null && p2Time !== null && Math.abs(p1Time - p2Time) <= windowMs) {
+            doorState.used = true;
+            doorState.interactions.player1 = null;
+            doorState.interactions.player2 = null;
+            return { switchRoom: doorState.slug };
+        }
+
+        return null;
     }
 
     animate(elapsed, deltaTime, inputs) {
