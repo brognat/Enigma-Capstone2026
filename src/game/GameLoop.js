@@ -147,11 +147,6 @@ class GameLoop {
             titleEl.textContent = config.title;
         }
 
-        const finishEl = document.getElementById("finish-room");
-        if (finishEl) {
-            finishEl.href = config.slug === "maze" ? "./pages/complete.html" : "./Game.html";
-        }
-
         const hudEl = document.getElementById("hud");
         if (hudEl) {
             hudEl.dataset.room = config.slug;
