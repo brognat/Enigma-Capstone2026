@@ -283,35 +283,31 @@ class GameLoop {
             if (event.key === 'a') this.movement1.right = - 1;
             if (event.key === 'd') this.movement1.right = 1;
 
-
             // Movement input for player 2
             if (event.key === 'ArrowUp') this.movement2.forward = 1;
             if (event.key === 'ArrowDown') this.movement2.forward = - 1;
             if (event.key === 'ArrowLeft') this.movement2.right = - 1;
             if (event.key === 'ArrowRight') this.movement2.right = 1;
 
-            // Interactions input for player 1
-            if (event.key === 'q') {
-                this.interact(PLAYER_1, 0);
-            } else if (event.key === 'e') {
-                this.interact(PLAYER_1, 1);
-            }
+            // Interactions input (ignore key-hold repeats)
+            if (!event.repeat) {
+                // Player 1
+                if (event.key === 'e') {
+                    this.interact(PLAYER_1, 0);
+                }
 
-            // Interactions input for player 2
-            if (event.key === '.') {
-                this.interact(PLAYER_2, 2);
-            } else if (event.key === '/') {
-                this.interact(PLAYER_2, 3);
+                // Player 2
+                if (event.key === '/') {
+                    this.interact(PLAYER_2, 1);
+                }
             }
         });
 
         window.addEventListener('keyup', (event) => {
-
             if (event.key === 'w' || event.key === 's') this.movement1.forward = 0;
             if (event.key === 'a' || event.key === 'd') this.movement1.right = 0;
             if (event.key === 'ArrowUp' || event.key === 'ArrowDown') this.movement2.forward = 0;
             if (event.key === 'ArrowLeft' || event.key === 'ArrowRight') this.movement2.right = 0;
-
         });
 
         window.addEventListener("resize", this.onResize.bind(this));
@@ -337,19 +333,11 @@ class GameLoop {
     }
 
     interact(playerName, actionType) {
-        const player = this.componentMap.get(playerName);
-        if (!player) return;
+        if (!this.room?.interact) return;
 
-        const interactable = player.getInRange().at(0);
-
-        // Make sure its some sort of interactable object 
-        if (interactable === undefined) return;
-
-        switch (interactable) {
-            // TODO: Add interactanble function for each pair
-            default:
-                console.log(interactable, "and", actionType, "don't have an action atached to it")
-                break;
+        const result = this.room.interact(playerName, actionType);
+        if (result?.switchRoom) {
+            this.switchRoom(result.switchRoom);
         }
     }
 
