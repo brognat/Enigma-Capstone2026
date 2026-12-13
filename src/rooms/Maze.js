@@ -1,14 +1,16 @@
 import * as THREE from 'three';
-import Player from '../game/core/Player.js';
-import PlayerController from '../game/core/PlayerController.js';
-import BaseRoom from "./BaseRoom.js";
 import { addMazeStyleDoor } from "./Door.js";
+import Player from '../game/core/Player';
+import PlayerController from '../game/core/PlayerController';
+import BaseRoom from "./BaseRoom";
+import { logger } from '../website/Logger';
 
 const ROOM_W = 20, ROOM_D = 16, WALL_H = 5;
 const INNER_H = 2.5; // maze walls are lower than the outer walls so the camera can see the paths
 const HALL_W = 4, HALL_H = 4, HALL_LEN = 8;
 const CELL = 2; // world size of one maze grid cell
 const BACK_Z = -ROOM_D / 2;
+const DOOR_COOP_WINDOW_SEC = 2; // seconds both players have to interact with the same door
 
 const v = (x, y, z) => new THREE.Vector3(x, y, z);
 
@@ -25,6 +27,7 @@ class Maze extends BaseRoom {
         this.onEnterRoom = () => {};
         this.onDoorStatus = () => {};
         this.transitioning = false;
+        this.doorMap = new Map();
         this.build();
     }
 
@@ -68,15 +71,14 @@ class Maze extends BaseRoom {
     }
 
     #setUpExitsAndHallways() {
-        // Four exits in the back wall; each hallway gets its own light color.
+        // Four exits in the back wall ordered left-to-right; each hallway gets its own light color and target room.
         const gapW = (ROOM_W - 4 * HALL_W) / 5;
         const exits = [
-            { x: -ROOM_W / 2 + gapW + HALL_W / 2, color: 0xff3344, room: "climate" },
-            { x: -ROOM_W / 2 + gapW * 2 + HALL_W * 1.5, color: 0xffc928, room: "demolition" },
-            { x: -ROOM_W / 2 + gapW * 3 + HALL_W * 2.5, color: 0x20d8ff, room: "resonance" },
-            { x: -ROOM_W / 2 + gapW * 4 + HALL_W * 3.5, color: 0xc13cff, room: "river" },
+            { x: -ROOM_W / 2 + gapW + HALL_W / 2, color: 0xff3344, room: "climate", slug: "climate" },
+            { x: -ROOM_W / 2 + gapW * 2 + HALL_W * 1.5, color: 0xffc928, room: "demolition", slug: "demolition" },
+            { x: -ROOM_W / 2 + gapW * 3 + HALL_W * 2.5, color: 0x20d8ff, room: "resonance", slug: "resonance" },
+            { x: -ROOM_W / 2 + gapW * 4 + HALL_W * 3.5, color: 0xc13cff, room: "river", slug: "river" },
         ];
-
         // Back wall sections between the exits and along both sides.
         for (let i = 0; i <= exits.length; i++) {
             const gapX = -ROOM_W / 2 + gapW / 2 + i * (HALL_W + gapW);
@@ -87,7 +89,9 @@ class Maze extends BaseRoom {
         const hallMidZ = BACK_Z - HALL_LEN / 2;
         const hallBackZ = BACK_Z - HALL_LEN;
 
+
         for (const { x, color, room } of exits) {
+            this.#plane(HALL_W, WALL_H - HALL_H, v(x, HALL_H + (WALL_H - HALL_H) / 2, BACK_Z));
             this.#plane(HALL_W, HALL_LEN, v(x, 0, hallMidZ), 0, -Math.PI / 2, false, this.createStoneMaterial(HALL_W, HALL_LEN, "floor"));
             this.#plane(HALL_LEN, HALL_H, v(x - HALL_W / 2, HALL_H / 2, hallMidZ), Math.PI / 2);
             this.#plane(HALL_LEN, HALL_H, v(x + HALL_W / 2, HALL_H / 2, hallMidZ), -Math.PI / 2);
@@ -148,7 +152,6 @@ class Maze extends BaseRoom {
         this.#mazeWall(8, 4, 8, 6);
         this.#mazeWall(1, 6, 1, 8);
         this.#mazeWall(6, 6, 6, 8);
-
     }
 
     setUpPlayers() {
@@ -189,7 +192,7 @@ class Maze extends BaseRoom {
         this.controller = new PlayerController(this.physicsEngine);
         this.controller.acticateImpulsesToDynamicBodies(3);
 
-        // Make all intercatble objects that were waiting on the physics engine interactable
+        // Make all interactable objects that were waiting on the physics engine interactable
         this.initInteractables();
     }
 
@@ -238,44 +241,81 @@ class Maze extends BaseRoom {
         this.transitioning = false;
     }
 
-    animate(time, { delta, deltaTime = delta ?? 0 } = {}) {
+        animate(time, { delta, deltaTime = delta ?? 0 } = {}) {
         if (!this.player1 || !this.player2) return;
+
         const players = [this.player1, this.player2];
+
         if (this.transitioning) {
-            const playerNearDoor = this.doors.some(door => players.some(({ mesh }) =>
-                Math.abs(mesh.position.x - door.x) < 1.45 &&
-                mesh.position.z < door.z + 1.8 && mesh.position.z > door.z - 1));
+            const playerNearDoor = this.doors.some(door =>
+                players.some(({ mesh }) =>
+                    Math.abs(mesh.position.x - door.x) < 1.45 &&
+                    mesh.position.z < door.z + 1.8 &&
+                    mesh.position.z > door.z - 1
+                )
+            );
+
             if (playerNearDoor) return;
             this.transitioning = false;
         }
+
         let doorStatus = null;
+
         for (const door of this.doors) {
-            const nearby = players.some(({ mesh }) =>
+            const nearbyIndex = players.findIndex(({ mesh }) =>
                 Math.abs(mesh.position.x - door.x) < 1.45 &&
-                mesh.position.z < door.z + 1.8 && mesh.position.z > door.z - 1);
-            if (nearby && !door.open) {
+                mesh.position.z < door.z + 1.8 &&
+                mesh.position.z > door.z - 1
+            );
+
+            if (nearbyIndex !== -1 && !door.open) {
+                const playerName = nearbyIndex === 0
+                    ? "player1"
+                    : "player2";
+
                 if (door.completed) {
                     doorStatus = "completed";
                 } else if (this.canEnterRoom(door.room)) {
+                    logger.logAction(playerName, `door_interact_${door.room}`);
+
                     door.open = true;
+
+                    logger.logAction(playerName, `door_unlocked_${door.room}`);
                 } else {
                     doorStatus = "locked";
                 }
             }
+
             if (door.open) {
-                door.panel.rotation.y = Math.min(Math.PI / 2, door.panel.rotation.y + deltaTime * 2);
+                door.panel.rotation.y = Math.min(
+                    Math.PI / 2,
+                    door.panel.rotation.y + deltaTime * 2
+                );
+
                 if (door.collider) this.#syncDoorCollider(door);
-                if (door.panel.rotation.y >= Math.PI / 2 && players.some(({ mesh }) =>
+
+                const enteringIndex = players.findIndex(({ mesh }) =>
                     Math.abs(mesh.position.x - door.x) < 1 &&
-                    mesh.position.z < door.z - 0.15)) {
+                    mesh.position.z < door.z - 0.15
+                );
+
+                if (door.panel.rotation.y >= Math.PI / 2 &&
+                    enteringIndex !== -1) {
+
+                    const playerName = enteringIndex === 0
+                        ? "player1"
+                        : "player2";
+
                     this.transitioning = true;
+
+                    logger.logAction(playerName, `door_entered_${door.room}`);
+
                     this.onEnterRoom(door.room);
                     return;
                 }
             }
         }
+
         this.onDoorStatus(doorStatus);
     }
-}
-
 export default Maze;

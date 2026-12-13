@@ -6,6 +6,7 @@ import DemolitionLab from "../rooms/DemolitionLab.js";
 import ResonanceLab from "../rooms/ResonanceLab.js";
 import RiverCrossing from "../rooms/RiverCrossing.js";
 import { canEnterRoom, completeRoom, getCompletedRooms } from "../website/RoomProgress.js";
+import { logger } from "../website/Logger.js";
 
 const ROOM_CONFIGS = [
     {
@@ -128,6 +129,22 @@ class GameLoop {
         // Helpful components
         this.timer = new Three.Timer();
         this.timer.connect(document);
+
+        // Sync logger clock with Three.Timer and initialize session
+        logger.setClock(() => this.timer.getElapsed());
+        logger.initSession();
+
+        // TODO: Remove once Flask is implemented
+        const finishEl = document.getElementById("finish-room");
+        if (finishEl) {
+            finishEl.addEventListener("click", async (event) => {
+                event.preventDefault();
+                await logger.endSession();
+                setTimeout(() => {
+                    window.location.assign(finishEl.href);
+                }, 3000);
+            });
+        }
 
         this.addEventListeners();
         this.loadRooms();
@@ -300,28 +317,25 @@ class GameLoop {
                 if (event.key === 'ArrowRight') this.movement2.right = 1;
             }
 
-            // Interactions input for player 1
-            if (event.key === 'q') {
-                this.interact(PLAYER_1, 0);
-            } else if (event.key === 'e') {
-                this.interact(PLAYER_1, 1);
-            }
+            // Interactions input (ignore key-hold repeats)
+            if (!event.repeat) {
+                // Player 1
+                if (event.key === 'e') {
+                    this.interact(PLAYER_1, 0);
+                }
 
-            // Interactions input for player 2
-            if (event.key === '.') {
-                this.interact(PLAYER_2, 2);
-            } else if (event.key === '/') {
-                this.interact(PLAYER_2, 3);
+                // Player 2
+                if (event.key === '/') {
+                    this.interact(PLAYER_2, 1);
+                }
             }
         });
 
         window.addEventListener('keyup', (event) => {
-
             if (event.key === 'w' || event.key === 's') this.movement1.forward = 0;
             if (event.key === 'a' || event.key === 'd') this.movement1.right = 0;
             if (event.key === 'ArrowUp' || event.key === 'ArrowDown') this.movement2.forward = 0;
             if (event.key === 'ArrowLeft' || event.key === 'ArrowRight') this.movement2.right = 0;
-
         });
 
         window.addEventListener("resize", this.onResize.bind(this));
@@ -347,19 +361,11 @@ class GameLoop {
     }
 
     interact(playerName, actionType) {
-        const player = this.componentMap.get(playerName);
-        if (!player) return;
+        if (!this.room?.interact) return;
 
-        const interactable = player.getInRange().at(0);
-
-        // Make sure its some sort of interactable object 
-        if (interactable === undefined) return;
-
-        switch (interactable) {
-            // TODO: Add interactanble function for each pair
-            default:
-                console.log(interactable, "and", actionType, "don't have an action atached to it")
-                break;
+        const result = this.room.interact(playerName, actionType);
+        if (result?.switchRoom) {
+            this.switchRoom(result.switchRoom);
         }
     }
 
@@ -407,6 +413,10 @@ class GameLoop {
         room.isActive = true;
         this.room = room;
         this.activeConfig = resolvedConfig;
+        if (resolvedConfig?.slug != 'maze') {
+            logger.setCurrentRoom(resolvedConfig.slug);
+            logger.logAction("player1", "enter_room", resolvedConfig.slug);
+        }
         this.scene = room.getScene();
         this.camera = room.getCamera();
 
