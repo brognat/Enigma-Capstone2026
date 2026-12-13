@@ -6,6 +6,7 @@ import ClimateChamber from "../rooms/ClimateChamber.js";
 import DemolitionLab from "../rooms/DemolitionLab.js";
 import ResonanceLab from "../rooms/ResonanceLab.js";
 import RiverCrossing from "../rooms/RiverCrossing.js";
+import { logger } from "../website/Logger.js";
 
 const ROOM_CONFIGS = [
     {
@@ -130,6 +131,22 @@ class GameLoop {
         this.timer.connect(document);
         this.stats = new Stats();
         document.body.appendChild(this.stats.dom);
+
+        // Sync logger clock with Three.Timer and initialize session
+        logger.setClock(() => this.timer.getElapsed());
+        logger.initSession();
+
+        // TODO: Remove once Flask is implemented
+        const finishEl = document.getElementById("finish-room");
+        if (finishEl) {
+            finishEl.addEventListener("click", async (event) => {
+                event.preventDefault();
+                await logger.endSession();
+                setTimeout(() => {
+                    window.location.assign(finishEl.href);
+                }, 3000);
+            });
+        }
 
         this.addEventListeners();
         this.loadRooms();
@@ -363,6 +380,10 @@ class GameLoop {
         room.isActive = true;
         this.room = room;
         this.activeConfig = resolvedConfig;
+        if (resolvedConfig?.slug != 'maze') {
+            logger.setCurrentRoom(resolvedConfig.slug);
+            logger.logAction("player1", "enter_room", resolvedConfig.slug);
+        }
         this.scene = room.getScene();
         this.camera = room.getCamera();
 
