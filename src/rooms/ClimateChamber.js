@@ -1,21 +1,31 @@
 import * as THREE from "three";
-import Player from '../game/core/Player';
-import PlayerController from '../game/core/PlayerController';
-import BaseRoom from "./BaseRoom";
-import { addOutdoorBackWall } from "./OutdoorBackWall.js";
+import Player, { createVictor } from "../game/core/Player.js";
+import PlayerController from "../game/core/PlayerController.js";
+import BaseRoom from "./BaseRoom.js";
+import { addOutdoorBackWall, OUTDOOR_DOOR_WIDTH, OUTDOOR_DOOR_HEIGHT } from "./OutdoorBackWall.js";
 import { addOutdoorForest } from "./OutdoorForest.js";
+import { addMazeStyleDoor } from "./Door.js";
 import { assetLoader } from "../game/core/AssetLoader.js";
+import { shelterTemperature } from "./ClimateShelter.js";
 
 const ROOM_W = 26;
 const ROOM_D = 16;
 const WALL_H = 5;
 const BACK_Z = -ROOM_D / 2;
 const TILE_W = 2.5;
-const TEMPERATURE_CYCLE_SECONDS = 120;
+const TEMPERATURE_RISE_SECONDS = 570;
+const SHELTER_SECTIONS = {
+  roof: { count: 2, label: "roof", correctMaterial: "aluminum" },
+  back: { count: 2, label: "back wall", correctMaterial: "plastic" },
+  left: { count: 1, label: "left wall", correctMaterial: "cloth" },
+  right: { count: 1, label: "right wall", correctMaterial: "cloth" },
+};
 
 class ClimateChamber extends BaseRoom {
   constructor(canvasWidth, canvasHeight) {
     super(canvasWidth, canvasHeight);
+    this.shelterPieces = [];
+    this.carriedMaterials = new Map();
     this.build();
   }
 
@@ -45,8 +55,12 @@ class ClimateChamber extends BaseRoom {
     this.#buildPlanters();
     this.#buildVictor();
     this.#buildMaterialPiles();
+    this.#buildShelter();
     this.#buildTemperatureDisplay();
     this.setUpPlayers();
+    this.exitDoor = addMazeStyleDoor(this.scene, {
+      x: 0, z: BACK_Z, width: OUTDOOR_DOOR_WIDTH, height: OUTDOOR_DOOR_HEIGHT,
+    });
     this.#loadTextures();
   }
 
@@ -198,6 +212,7 @@ class ClimateChamber extends BaseRoom {
         for (let row = 0; row < 2; row++) {
           const pane = new THREE.Mesh(panelGeometry, glass);
           pane.name = "greenhouse-glass-panel";
+          pane.userData.playerWall = true;
           pane.position.set(
             -ROOM_D / 2 + (column + 0.5) * panelWidth,
             (row + 0.5) * panelHeight,
@@ -225,83 +240,43 @@ class ClimateChamber extends BaseRoom {
 
     this.addStaticBoxCollider(0.2, WALL_H, ROOM_D, new THREE.Vector3(-ROOM_W / 2, WALL_H / 2, 0), 0, "left-glass-wall-collider");
     this.addStaticBoxCollider(0.2, WALL_H, ROOM_D, new THREE.Vector3(ROOM_W / 2, WALL_H / 2, 0), 0, "right-glass-wall-collider");
-    this.addStaticBoxCollider(ROOM_W, WALL_H, 0.3, new THREE.Vector3(0, WALL_H / 2, BACK_Z), 0, "back-wall-collider");
+    const sideWidth = (ROOM_W - OUTDOOR_DOOR_WIDTH) / 2;
+    for (const side of [-1, 1]) {
+      this.addStaticBoxCollider(sideWidth, WALL_H, 0.3,
+        new THREE.Vector3(side * (OUTDOOR_DOOR_WIDTH + sideWidth) / 2, WALL_H / 2, BACK_Z),
+        0, "back-wall-collider");
+    }
+    this.addStaticBoxCollider(OUTDOOR_DOOR_WIDTH, WALL_H - OUTDOOR_DOOR_HEIGHT, 0.3,
+      new THREE.Vector3(0, (WALL_H + OUTDOOR_DOOR_HEIGHT) / 2, BACK_Z), 0, "back-wall-top-collider");
     this.addStaticBoxCollider(ROOM_W, WALL_H, 0.3, new THREE.Vector3(0, WALL_H / 2, ROOM_D / 2), 0, "front-wall-collider");
   }
 
   #buildVictor() {
-    const victor = new THREE.Group();
+    const victor = createVictor();
     victor.name = "Victor";
     victor.position.set(0, 0, -1);
-
-    const skin = new THREE.MeshStandardMaterial({ color: 0xc99168, roughness: 0.8 });
-    const shirt = new THREE.MeshStandardMaterial({ color: 0x4c8970, roughness: 0.85 });
-    const pants = new THREE.MeshStandardMaterial({ color: 0x394b60, roughness: 0.85 });
-    const shoes = new THREE.MeshStandardMaterial({ color: 0x302a25, roughness: 0.9 });
-    const addBox = (width, height, depth, y, material, x = 0) => {
-      const mesh = new THREE.Mesh(
-        new THREE.BoxGeometry(width, height, depth),
-        material,
-      );
-      mesh.position.set(x, y, 0);
-      mesh.castShadow = true;
-      mesh.receiveShadow = true;
-      victor.add(mesh);
-    };
-
-    addBox(0.55, 0.72, 0.32, 1.08, shirt);
-    addBox(0.2, 0.64, 0.22, 0.36, pants, -0.15);
-    addBox(0.2, 0.64, 0.22, 0.36, pants, 0.15);
-    addBox(0.24, 0.12, 0.32, 0.08, shoes, -0.15);
-    addBox(0.24, 0.12, 0.32, 0.08, shoes, 0.15);
-
-    const head = new THREE.Mesh(
-      new THREE.SphereGeometry(0.25, 20, 16),
-      skin.clone(),
-    );
-    head.name = "victor-head";
-    head.position.set(0, 1.62, 0);
-    head.castShadow = true;
-    victor.add(head);
+    const head = victor.getObjectByName("victor-head");
     this.victorHead = head;
-    this.victorSkinColor = skin.color.clone();
+    this.victorSkinColor = head.material.color.clone();
     this.victorHeadLight = new THREE.PointLight(0x287dff, 0, 1.8, 2);
     this.victorHeadLight.name = "victor-temperature-light";
     this.victorHeadLight.position.set(0, 0.15, 0.35);
     head.add(this.victorHeadLight);
-    this.#updateVictorHeadLight(30);
-
-    for (const x of [-0.38, 0.38]) {
-      const arm = new THREE.Mesh(
-        new THREE.CapsuleGeometry(0.09, 0.48, 4, 8),
-        shirt,
-      );
-      arm.position.set(x, 1.08, 0);
-      arm.rotation.z = x < 0 ? -0.15 : 0.15;
-      arm.castShadow = true;
-      victor.add(arm);
-
-      const hand = new THREE.Mesh(
-        new THREE.SphereGeometry(0.1, 12, 10),
-        skin,
-      );
-      hand.position.set(x * 1.1, 0.78, 0);
-      victor.add(hand);
-    }
+    this.#updateVictorHeadLight(Math.round(shelterTemperature(80, [])), false);
 
     this.scene.add(victor);
     this.addStaticBoxCollider(0.8, 1.8, 0.5, new THREE.Vector3(0, 0.9, -1), 0, "victor-collider");
   }
 
-  #updateVictorHeadLight(temperature) {
-    const cold = THREE.MathUtils.clamp((33 - temperature) / 3, 0, 1);
-    const hot = THREE.MathUtils.clamp((temperature - 38) / 2, 0, 1);
-    const strength = Math.max(cold, hot);
-    this.victorHeadLight.color.set(cold > 0 ? 0x287dff : 0xff3018);
+  #updateVictorHeadLight(temperature, shelterCorrect) {
+    const cold = THREE.MathUtils.clamp((97 - temperature) / 2, 0, 1);
+    const hot = THREE.MathUtils.clamp((temperature - 99) / 2, 0, 1);
+    const strength = shelterCorrect ? 1 : Math.max(cold, hot);
+    this.victorHeadLight.color.set(shelterCorrect ? 0x32d85a : cold > 0 ? 0x287dff : 0xff3018);
     this.victorHeadLight.intensity = strength * 1.2;
     this.victorHeadLight.visible = strength > 0;
     const material = this.victorHead.material;
-    material.color.copy(this.victorSkinColor).lerp(this.victorHeadLight.color, strength * (cold > 0 ? 0.85 : 0.65));
+    material.color.copy(this.victorSkinColor).lerp(this.victorHeadLight.color, strength * (cold > 0 && !shelterCorrect ? 0.85 : 0.65));
     material.emissive.copy(this.victorHeadLight.color);
     material.emissiveIntensity = strength * 0.35;
   }
@@ -336,6 +311,15 @@ class ClimateChamber extends BaseRoom {
     const cloth = new THREE.MeshStandardMaterial({
       color: 0xc4ab7b, roughness: 1,
     });
+    this.shelterMaterials = Object.fromEntries(
+      Object.entries({ aluminum, plastic: tarp, cloth }).map(([name, material]) => {
+        const cover = material.clone();
+        cover.transparent = true;
+        cover.opacity = 0.8;
+        cover.depthWrite = false;
+        return [name, cover];
+      }),
+    );
     const weave = new THREE.MeshStandardMaterial({
       color: 0x8e7953, roughness: 1,
     });
@@ -366,6 +350,7 @@ class ClimateChamber extends BaseRoom {
         addBox(sheet, 0.06, 0.05, 1.3, aluminum, (ridge - 3) * 0.26, 0.04, 0);
       }
     }
+    this.aluminumPanel = panels.children[0];
 
     const tarps = createPile("black-tarp-roll-pile", -4.3);
     const rollGeometry = new THREE.CylinderGeometry(0.22, 0.22, 1.8, 16);
@@ -403,6 +388,138 @@ class ClimateChamber extends BaseRoom {
     this.addStaticBoxCollider(2.1, 0.6, 1.4, new THREE.Vector3(-7, 0.3, 2.5), 0, "aluminum-pile-collider");
     this.addStaticBoxCollider(1.9, 0.85, 1.4, new THREE.Vector3(-4.3, 0.425, 2.5), 0, "tarp-pile-collider");
     this.addStaticBoxCollider(1.9, 0.5, 1.3, new THREE.Vector3(-1.6, 0.25, 2.5), 0, "shade-cloth-pile-collider");
+    this.materialPiles = [
+      { material: "aluminum", object: panels },
+      { material: "plastic", object: tarps },
+      { material: "cloth", object: shadeCloth },
+    ];
+  }
+
+  #buildShelter() {
+    this.shelter = new THREE.Group();
+    this.shelter.name = "victor-shelter";
+    this.shelter.position.set(0, 0, -1);
+    this.shelter.userData.noPlayerCollision = true;
+    const frameMaterial = new THREE.MeshStandardMaterial({ color: 0x806546, roughness: 0.9 });
+    for (const x of [-1.8, 1.8]) {
+      for (const z of [-1.2, 1.2]) {
+        const post = new THREE.Mesh(new THREE.BoxGeometry(0.1, 2.3, 0.1), frameMaterial);
+        post.position.set(x, 1.15, z);
+        post.castShadow = true;
+        this.shelter.add(post);
+      }
+    }
+    this.shelterGeometry = new THREE.BoxGeometry(1, 1, 1);
+    this.carriedGeometry = new THREE.BoxGeometry(0.9, 0.08, 0.65);
+    this.scene.add(this.shelter);
+  }
+
+  nearestPile(player) {
+    const { x, z } = player.mesh.position;
+    return this.materialPiles.map(({ material, object }) => ({
+      material,
+      distance: Math.hypot(x - object.position.x, z - object.position.z),
+    })).filter(option => option.distance <= 1.65)
+      .sort((a, b) => a.distance - b.distance)[0];
+  }
+
+  shelterSection(player) {
+    const x = player.mesh.position.x - this.shelter.position.x;
+    const z = player.mesh.position.z - this.shelter.position.z;
+    if (Math.abs(x) > 3.1 || Math.abs(z) > 2.6 ||
+      (Math.abs(x) < 1.8 && Math.abs(z) < 1.2)) return null;
+    if (Math.abs(x) / 1.8 > Math.abs(z) / 1.2) {
+      return x < 0 ? "left" : "right";
+    }
+    return z < 0 ? "back" : "roof";
+  }
+
+  availableSlot(section) {
+    for (let slot = 0; slot < SHELTER_SECTIONS[section].count; slot++) {
+      if (!this.shelterPieces.some(piece => piece.section === section && piece.slot === slot)) {
+        return slot;
+      }
+    }
+    return null;
+  }
+
+  nearestShelterAction(player) {
+    if (!player) return null;
+    const held = this.carriedMaterials.get(player);
+    const section = this.shelterSection(player);
+    if (held && section && this.availableSlot(section) !== null) {
+      return { type: "place", section, material: held.material };
+    }
+    const pile = this.nearestPile(player);
+    if (pile && (!held || pile.material === held.material)) {
+      return { type: held ? "return" : "pickup", material: pile.material };
+    }
+    if (!held && section && this.shelterPieces.length) return { type: "remove" };
+    return null;
+  }
+
+  handleKeyDown(event) {
+    if (event.repeat) return;
+    const player = event.code === "KeyE" ? this.player1 :
+      event.code === "KeyM" ? this.player2 : null;
+    if (!player) return;
+    const action = this.nearestShelterAction(player);
+    if (!action) return;
+    event.preventDefault();
+    if (action.type === "remove") {
+      const piece = this.shelterPieces.pop();
+      if (piece) piece.mesh.removeFromParent();
+      return;
+    }
+    if (action.type === "pickup") {
+      const mesh = action.material === "aluminum" ? this.aluminumPanel.clone() :
+        new THREE.Mesh(this.carriedGeometry, this.shelterMaterials[action.material]);
+      mesh.name = `carried-${action.material}`;
+      mesh.rotation.set(0, 0, 0);
+      mesh.position.set(0, 0.15, 0.8);
+      player.mesh.add(mesh);
+      this.carriedMaterials.set(player, { material: action.material, mesh });
+      return;
+    }
+    const held = this.carriedMaterials.get(player);
+    if (action.type === "return") {
+      held.mesh.removeFromParent();
+      this.carriedMaterials.delete(player);
+      return;
+    }
+    const { section, material } = action;
+    const slot = this.availableSlot(section);
+    const mesh = material === "aluminum" ? held.mesh :
+      new THREE.Mesh(this.shelterGeometry, this.shelterMaterials[material]);
+    mesh.name = `shelter-${section}-${material}-piece`;
+    if (material === "aluminum") {
+      mesh.traverse(child => {
+        if (child.isMesh) child.material = this.shelterMaterials.aluminum;
+      });
+    }
+    if (section === "roof") {
+      mesh.position.set(slot === 0 ? -0.9 : 0.9, 2.3, 0);
+      if (material === "aluminum") mesh.scale.set(1.8 / 1.9, 1, 2.4 / 1.3);
+      else mesh.scale.set(1.8, 0.04, 2.4);
+    } else if (section === "back") {
+      mesh.position.set(slot === 0 ? -0.9 : 0.9, 1.15, -1.2);
+      if (material === "aluminum") {
+        mesh.rotation.x = Math.PI / 2;
+        mesh.scale.set(1.8 / 1.9, 1, 2.3 / 1.3);
+      } else mesh.scale.set(1.8, 2.3, 0.04);
+    } else {
+      mesh.position.set(section === "left" ? -1.8 : 1.8, 1.15, 0);
+      if (material === "aluminum") {
+        mesh.rotation.set(Math.PI / 2, 0, Math.PI / 2);
+        mesh.scale.set(2.4 / 1.9, 1, 2.3 / 1.3);
+      } else mesh.scale.set(0.04, 2.3, 2.4);
+    }
+    mesh.castShadow = true;
+    mesh.receiveShadow = true;
+    this.shelter.add(mesh);
+    this.shelterPieces.push({ material, section, slot, mesh });
+    if (material !== "aluminum") held.mesh.removeFromParent();
+    this.carriedMaterials.delete(player);
   }
 
   #buildTemperatureDisplay() {
@@ -413,16 +530,16 @@ class ClimateChamber extends BaseRoom {
     if (!context) {
       throw new Error("Unable to create the temperature display.");
     }
-    context.font = "bold 128px sans-serif";
+    context.font = "bold 64px sans-serif";
     context.textAlign = "center";
     context.textBaseline = "middle";
 
     const texture = new THREE.CanvasTexture(canvas);
     texture.colorSpace = THREE.SRGBColorSpace;
     this.temperatureDisplay = { context, texture, reading: null };
-    this.#updateTemperatureDisplay(30);
+    this.#updateTemperatureDisplay(shelterTemperature(80, []), 80);
     const display = new THREE.Mesh(
-      new THREE.PlaneGeometry(2.6, 1),
+      new THREE.PlaneGeometry(3.4, 1.25),
       new THREE.MeshBasicMaterial({ map: texture, toneMapped: false }),
     );
     display.name = "temperature-display";
@@ -430,20 +547,25 @@ class ClimateChamber extends BaseRoom {
     this.scene.add(display);
   }
 
-  #updateTemperatureDisplay(temperature) {
-    const reading = temperature.toFixed(1);
-    if (reading === this.temperatureDisplay.reading) {
+  #updateTemperatureDisplay(temperature, ambientTemperature) {
+    const reading = Math.round(temperature).toString();
+    const ambientReading = Math.round(ambientTemperature).toString();
+    if (reading === this.temperatureDisplay.reading &&
+      ambientReading === this.temperatureDisplay.ambientReading) {
       return;
     }
     const { context, texture } = this.temperatureDisplay;
     const { width, height } = context.canvas;
-    const progress = THREE.MathUtils.clamp((Number(reading) - 30) / 10, 0, 1);
+    const progress = THREE.MathUtils.clamp((Number(reading) - 95) / 10, 0, 1);
     context.fillStyle = "#182321";
     context.fillRect(0, 0, width, height);
     context.fillStyle = `hsl(${200 * (1 - progress)}, 100%, ${78 - 23 * progress}%)`;
-    context.fillText(`${reading}°F`, width / 2, height / 2);
+    context.fillText(`Victor ${reading}°F`, width / 2, height * 0.32);
+    context.fillStyle = "#ffffff";
+    context.fillText(`Air ${ambientReading}°F`, width / 2, height * 0.76);
     texture.needsUpdate = true;
     this.temperatureDisplay.reading = reading;
+    this.temperatureDisplay.ambientReading = ambientReading;
   }
 
   #loadTextures() {
@@ -479,6 +601,7 @@ class ClimateChamber extends BaseRoom {
           roomWidth: ROOM_W,
           wallHeight: WALL_H,
           backZ: BACK_Z,
+          includeDoor: false,
         });
       })
       .catch((error) => {
@@ -506,13 +629,19 @@ class ClimateChamber extends BaseRoom {
     mesh2.position.set(5, 0.7, 7);
     this.scene.add(mesh2);
 
-    this.setPlayer1(new Player(mesh1, "player1"));
-    this.setPlayer2(new Player(mesh2, "player2"));
+    this.setPlayer1(Player.withModel(mesh1, "player1", 0xd93645));
+    this.setPlayer2(Player.withModel(mesh2, "player2", 0x287bd1));
   }
 
   enablePhysics(physicsEngine) {
     this.physicsEngine = physicsEngine;
     this.physicsEngine.addScene(this.scene);
+    this.exitDoorCollider = physicsEngine.world.createCollider(
+      physicsEngine.RAPIER.ColliderDesc.cuboid(
+        OUTDOOR_DOOR_WIDTH / 2, OUTDOOR_DOOR_HEIGHT / 2, OUTDOOR_DOOR_HEIGHT * 0.02,
+      ),
+    );
+    this.#syncExitDoorCollider();
 
     this.player1.enablePhysics(this.physicsEngine);
     this.player2.enablePhysics(this.physicsEngine);
@@ -523,26 +652,70 @@ class ClimateChamber extends BaseRoom {
     this.initInteractables();
   }
 
+  #syncExitDoorCollider() {
+    if (!this.exitDoorCollider) return;
+    this.exitDoor.updateWorldMatrix(true, false);
+    const center = new THREE.Vector3(OUTDOOR_DOOR_WIDTH / 2, OUTDOOR_DOOR_HEIGHT / 2, 0)
+      .applyMatrix4(this.exitDoor.matrixWorld);
+    const rotation = new THREE.Quaternion();
+    this.exitDoor.getWorldQuaternion(rotation);
+    this.exitDoorCollider.setTranslation(center);
+    this.exitDoorCollider.setRotation(rotation);
+    this.physicsEngine.world.propagateModifiedBodyPositionsToColliders();
+    this.physicsEngine.world.updateSceneQueries();
+  }
+
   getAmbientTemperature(elapsed) {
-    const progress =
-      (1 - Math.cos((elapsed * Math.PI * 2) / TEMPERATURE_CYCLE_SECONDS)) / 2;
-    return 30 + 10 * progress;
+    const progress = THREE.MathUtils.clamp(elapsed / TEMPERATURE_RISE_SECONDS, 0, 1);
+    return 80 + 19 * progress;
   }
 
   getVictorTemperature(ambientTemperature) {
-    // Apply the selected outer and inner shelter materials here when implemented.
-    return ambientTemperature;
+    return shelterTemperature(ambientTemperature, this.shelterPieces);
   }
 
-  animate(time) {
+  isShelterCorrect() {
+    return Object.entries(SHELTER_SECTIONS).every(([section, config]) => {
+      const pieces = this.shelterPieces.filter(piece => piece.section === section);
+      return pieces.length === config.count &&
+        pieces.every(piece => piece.material === config.correctMaterial);
+    });
+  }
+
+  animate(time, { delta, deltaTime = delta ?? 0 } = {}) {
     if (this.temperatureStartTime === undefined) {
       this.temperatureStartTime = time;
     }
     const elapsed = time - this.temperatureStartTime;
     const ambientTemperature = this.getAmbientTemperature(elapsed);
     const victorTemperature = this.getVictorTemperature(ambientTemperature);
-    this.#updateTemperatureDisplay(victorTemperature);
-    this.#updateVictorHeadLight(victorTemperature);
+    this.#updateTemperatureDisplay(victorTemperature, ambientTemperature);
+    const shelterCorrect = this.isShelterCorrect();
+    this.#updateVictorHeadLight(Math.round(victorTemperature), shelterCorrect);
+    this.exitDoor.rotation.y = THREE.MathUtils.clamp(
+      this.exitDoor.rotation.y + (shelterCorrect ? 1 : -1) * deltaTime * 2,
+      0, Math.PI / 2,
+    );
+    this.#syncExitDoorCollider();
+    if (shelterCorrect && this.exitDoor.rotation.y >= Math.PI / 2 &&
+      [this.player1, this.player2].some(({ mesh }) =>
+        Math.abs(mesh.position.x) < OUTDOOR_DOOR_WIDTH / 2 &&
+        mesh.position.z < BACK_Z - 0.15)) {
+      this.onPuzzleComplete?.();
+      return;
+    }
+    for (const [index, player] of [this.player1, this.player2].entries()) {
+      const prompt = document.getElementById(`player${index + 1}-material-prompt`);
+      if (!prompt) continue;
+      const action = this.nearestShelterAction(player);
+      const label = !action ? "" : action.type === "remove" ? "Remove last placed piece" :
+        action.type === "pickup" ? `Pick up ${action.material}` :
+        action.type === "return" ? `Return ${action.material} to pile` :
+        `Add ${action.material} to the ${SHELTER_SECTIONS[action.section].label}`;
+      const text = label ? `${index === 0 ? "Red: E" : "Blue: M"} - ${label}` : "";
+      if (prompt.textContent !== text) prompt.textContent = text;
+      prompt.hidden = !text;
+    }
   }
 }
 

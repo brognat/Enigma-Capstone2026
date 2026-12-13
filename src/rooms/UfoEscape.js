@@ -9,6 +9,7 @@ export default class UfoEscape extends THREE.Group {
   constructor(camera, target) {
     super();
     this.name = "ufo-escape";
+    this.userData.noPlayerCollision = true;
     this.camera = camera;
     this.target = target.clone();
     this.elapsed = 0;

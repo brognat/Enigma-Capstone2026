@@ -13,6 +13,7 @@ class PhysicsEngine {
         this.physics = null;
         this.world = null;
         this.RAPIER = null;
+        this.stepListeners = null;
     }
 
     /**
@@ -33,6 +34,7 @@ class PhysicsEngine {
         if (!scene || !scene.isScene) {
             throw new TypeError("The scene parameter must be a THREE.Scene.");
         }
+
         this.scene = scene;
         if (!this.physics) return;
 
@@ -52,6 +54,20 @@ class PhysicsEngine {
         for (const { mesh, physics } of planeMeshes) {
             mesh.userData.physics = physics;
         }
+    }
+
+    addStepListener(listener) {
+        if (!this.world) throw new Error("Initialize physics before adding a step listener.");
+        if (!this.stepListeners) {
+            this.stepListeners = new Set();
+            const step = this.world.step.bind(this.world);
+            this.world.step = (...args) => {
+                step(...args);
+                for (const callback of this.stepListeners) callback();
+            };
+        }
+        this.stepListeners.add(listener);
+        return () => this.stepListeners.delete(listener);
     }
 
     /**

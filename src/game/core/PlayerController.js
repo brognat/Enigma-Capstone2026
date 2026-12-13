@@ -5,6 +5,7 @@ class PlayerController {
     constructor(physics, offset = 0.01) {
         this.physics = physics;
         this.offset = offset;
+        this.verticalSpeed = 0;
         this.characterController = null;
 
         this.#init();
@@ -37,7 +38,9 @@ class PlayerController {
     computedMovement(collider, movement, delta, speed) {
         // Player movement
         const distance = speed * delta;
-        const moveVector = new this.physics.RAPIER.Vector3(movement.right * distance, 0, -movement.forward * distance);
+        const moveVector = new this.physics.RAPIER.Vector3(
+            movement.right * distance, this.verticalSpeed * delta, -movement.forward * distance,
+        );
         this.characterController.computeColliderMovement(
             collider, 
             moveVector, 

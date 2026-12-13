@@ -1,11 +1,11 @@
 import * as Three from "three";
-import Stats from "three/examples/jsm/libs/stats.module.js";
 import PhysicsEngine from "./core/physicsEngine";
 import Maze from "../rooms/Maze.js";
 import ClimateChamber from "../rooms/ClimateChamber.js";
 import DemolitionLab from "../rooms/DemolitionLab.js";
 import ResonanceLab from "../rooms/ResonanceLab.js";
 import RiverCrossing from "../rooms/RiverCrossing.js";
+import { canEnterRoom, completeRoom, getCompletedRooms } from "../website/RoomProgress.js";
 
 const ROOM_CONFIGS = [
     {
@@ -128,8 +128,6 @@ class GameLoop {
         // Helpful components
         this.timer = new Three.Timer();
         this.timer.connect(document);
-        this.stats = new Stats();
-        document.body.appendChild(this.stats.dom);
 
         this.addEventListeners();
         this.loadRooms();
@@ -149,7 +147,7 @@ class GameLoop {
 
         const finishEl = document.getElementById("finish-room");
         if (finishEl) {
-            finishEl.href = config.slug === "maze" ? "./pages/complete.html" : "./Game.html";
+            finishEl.href = config.slug === "maze" ? "./complete.html" : "./game.html";
         }
 
         const hudEl = document.getElementById("hud");
@@ -271,24 +269,36 @@ class GameLoop {
             const tag = event.target?.tagName;
             if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT') return;
 
+            if (["climate", "demolition", "resonance", "river"].includes(this.activeConfig?.slug)) {
+                this.room.handleKeyDown(event);
+            }
+
             // Room switching keybinds (1-5)
             if (!event.repeat && ROOM_KEYBINDS[event.key]) {
-                this.switchRoom(ROOM_KEYBINDS[event.key]);
+                const slug = ROOM_KEYBINDS[event.key];
+                if (slug !== "maze" && !canEnterRoom(sessionStorage, slug)) {
+                    this.#showRoomError(getCompletedRooms(sessionStorage).includes(slug)
+                        ? "This room is complete."
+                        : "Finish the other three rooms to unlock this door.");
+                    return;
+                }
+                this.switchRoom(slug);
                 return;
             }
 
-            // Movement input for player 1
-            if (event.key === 'w') this.movement1.forward = 1;
-            if (event.key === 's') this.movement1.forward = - 1;
-            if (event.key === 'a') this.movement1.right = - 1;
-            if (event.key === 'd') this.movement1.right = 1;
+            if (!event.repeat) {
+                // Movement input for player 1
+                if (event.key === 'w') this.movement1.forward = 1;
+                if (event.key === 's') this.movement1.forward = - 1;
+                if (event.key === 'a') this.movement1.right = - 1;
+                if (event.key === 'd') this.movement1.right = 1;
 
-
-            // Movement input for player 2
-            if (event.key === 'ArrowUp') this.movement2.forward = 1;
-            if (event.key === 'ArrowDown') this.movement2.forward = - 1;
-            if (event.key === 'ArrowLeft') this.movement2.right = - 1;
-            if (event.key === 'ArrowRight') this.movement2.right = 1;
+                // Movement input for player 2
+                if (event.key === 'ArrowUp') this.movement2.forward = 1;
+                if (event.key === 'ArrowDown') this.movement2.forward = - 1;
+                if (event.key === 'ArrowLeft') this.movement2.right = - 1;
+                if (event.key === 'ArrowRight') this.movement2.right = 1;
+            }
 
             // Interactions input for player 1
             if (event.key === 'q') {
@@ -354,6 +364,7 @@ class GameLoop {
     }
 
     setActiveRoom(room, config = null) {
+        const previousSlug = this.activeConfig?.slug;
         if (this.room) {
             this.room.isActive = false;
         }
@@ -364,6 +375,22 @@ class GameLoop {
 
         const resolvedConfig =
             config || ROOM_CONFIGS.find((cfg) => room instanceof cfg.RoomClass) || null;
+
+        if (resolvedConfig?.slug === "maze") {
+            room.setCompletedRooms(getCompletedRooms(sessionStorage));
+            if (previousSlug && previousSlug !== "maze") {
+                room.returnFromRoom(previousSlug);
+                this.movement1.forward = this.movement1.right = 0;
+                this.movement2.forward = this.movement2.right = 0;
+            }
+            room.canEnterRoom = slug => canEnterRoom(sessionStorage, slug);
+            room.onEnterRoom = slug => this.switchRoom(slug);
+        } else if (["climate", "demolition", "resonance"].includes(resolvedConfig?.slug)) {
+            room.onPuzzleComplete = () => {
+                completeRoom(sessionStorage, resolvedConfig.slug);
+                this.switchRoom("maze");
+            };
+        }
 
         const shadowsEnabled = Boolean(resolvedConfig?.shadows);
         if (this.renderer.shadowMap.enabled !== shadowsEnabled) {
@@ -409,7 +436,6 @@ class GameLoop {
 
     animation() {
         this.timer.update();
-        this.stats.update();
 
         if (!this.scene || !this.camera || !this.room) return;
 

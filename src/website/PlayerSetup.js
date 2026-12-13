@@ -1,3 +1,5 @@
+import { resetRoomProgress } from "./RoomProgress.js";
+
 const setupMenu = document.getElementById("setup-menu");
 const setupForm = document.getElementById("setup-form");
 const user2Input = document.getElementById("user-2-id");
@@ -58,6 +60,7 @@ setupForm.addEventListener("submit", (event) => {
   sessionStorage.setItem("user2Id", `"${user2Id}"`);
   sessionStorage.setItem("aiMode", aiMode);
   sessionStorage.setItem("timeLimit", timeLimit);
+  resetRoomProgress(sessionStorage);
 
   window.location.assign("../pages/game.html");
 });

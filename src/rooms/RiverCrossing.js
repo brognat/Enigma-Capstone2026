@@ -6,6 +6,8 @@ import { addOutdoorBackWall } from "./OutdoorBackWall.js";
 import { addOutdoorForest } from "./OutdoorForest.js";
 import UfoEscape from "./UfoEscape.js";
 import { assetLoader } from "../game/core/AssetLoader.js";
+import RiverMaterials from "./RiverMaterials.js";
+import RaftPuzzle from "./RaftPuzzle.js";
 
 const ROOM_W = 36;
 const TERRAIN_W = 160;
@@ -22,6 +24,10 @@ class RiverCrossing extends BaseRoom {
     this.streams = [];
     this.watermills = [];
     this.waterClock = new THREE.Clock();
+    this.materials = new RiverMaterials(this.scene, [
+      document.getElementById("player1-material-prompt"),
+      document.getElementById("player2-material-prompt"),
+    ]);
     this.build();
   }
 
@@ -193,14 +199,16 @@ class RiverCrossing extends BaseRoom {
     this.#buildDocks();
     this.#buildChallengeObjects();
     const destination = this.scene.getObjectByName("third-island-jewel-pedestal");
+    this.puzzle = new RaftPuzzle(this, this.scene.getObjectByName("artifact-jewel"), destination, {
+      feedback: document.getElementById("raft-feedback"),
+    });
     this.escapeSequence = new UfoEscape(this.camera, destination.position);
     this.scene.add(this.escapeSequence);
-    document.getElementById("game-root").addEventListener("keydown", (event) => {
-      if (event.code !== "Space" || event.repeat || event.target.tagName !== "CANVAS") return;
-      event.preventDefault();
-      this.startEscape();
-    });
-    addOutdoorForest(this.scene, ROOM_W, [-12.4, -10.1, -0.9, 0.9, 10.1, 12.4]);
+    addOutdoorForest(this.scene, ROOM_W, [
+      -12.4, -11.25, -10.1,
+      -1.4, 0, 1.4,
+      10.1, 11.25, 12.4,
+    ]);
     addOutdoorBackWall(this.scene, stoneTexture, tiledTexture, {
       roomWidth: ROOM_W,
       wallHeight: WALL_H,
@@ -236,6 +244,9 @@ class RiverCrossing extends BaseRoom {
       roughness: 0.9,
     });
     const slatGeometry = new THREE.BoxGeometry(2.4, 0.14, 0.2);
+    const slatCount = 6;
+    const slatSpacing = 0.23;
+    const slatY = 0.4;
     const supportGeometry = new THREE.BoxGeometry(0.14, 0.16, 1.35);
     const legGeometry = new THREE.CylinderGeometry(0.11, 0.11, 0.8, 12);
 
@@ -247,6 +258,12 @@ class RiverCrossing extends BaseRoom {
         const group = new THREE.Group();
         group.name = `dock-${streamZ}-${bank}`;
         group.position.set(dockX, 0, streamZ + bank * (STREAM_D / 2 + 0.15));
+        group.userData.noPlayerCollision = true;
+        group.userData.walkableDock = {
+          halfWidth: slatGeometry.parameters.width / 2,
+          halfDepth: (slatCount - 1) * slatSpacing / 2 + slatGeometry.parameters.depth / 2 + 0.1,
+          height: slatY + slatGeometry.parameters.height / 2,
+        };
         const addPiece = (geometry, x, y, z) => {
           const mesh = new THREE.Mesh(geometry, dockWood);
           mesh.position.set(x, y, z);
@@ -254,8 +271,8 @@ class RiverCrossing extends BaseRoom {
           mesh.receiveShadow = true;
           group.add(mesh);
         };
-        for (let i = 0; i < 6; i++) {
-          addPiece(slatGeometry, 0, 0.4, (i - 2.5) * 0.23);
+        for (let i = 0; i < slatCount; i++) {
+          addPiece(slatGeometry, 0, slatY, (i - (slatCount - 1) / 2) * slatSpacing);
         }
         for (const x of [-0.95, 0.95]) {
           addPiece(supportGeometry, x, 0.25, 0);
@@ -302,6 +319,7 @@ class RiverCrossing extends BaseRoom {
       mesh(parent, new THREE.BoxGeometry(w, h, d), material, x, y, z);
 
     const logs = group("raft-material-logs", 0, 0);
+    const logPieces = [];
     for (const [x, z, angle] of [
       [-11, -1, -0.5], [-7, 0.7, 0.6], [-3, -0.6, -0.3],
       [3, 0.9, 0.5], [7, -0.9, -0.7], [11, 0.7, 0.3],
@@ -309,26 +327,29 @@ class RiverCrossing extends BaseRoom {
       const log = mesh(logs, new THREE.CylinderGeometry(0.16, 0.18, 1.7, 16),
         [bark, wood, wood], x, 0.18, z);
       log.rotation.set(Math.PI / 2, 0, angle);
-      log.userData.physics = { mass: 0, restitution: 0 }
+      logPieces.push(log);
     }
 
     const planks = group("raft-material-planks", -14, BACK_Z + 1.1);
+    const plankPieces = [];
     for (let layer = 0; layer < 3; layer++) {
       for (let i = 0; i < 4; i++) {
-        box(planks, 0.45, 0.16, 2.8, wood,
-          (i - 1.5) * 0.5 + (layer % 2) * 0.12, 0.08 + layer * 0.16, 0);
+        plankPieces.push(box(planks, 0.45, 0.16, 2.8, wood,
+          (i - 1.5) * 0.5 + (layer % 2) * 0.12, 0.08 + layer * 0.16, 0));
       }
     }
 
     const foamBlocks = group("raft-material-foam", -11.4, BACK_Z + 1.1);
+    const foamPieces = [];
     for (let i = 0; i < 3; i++) {
-      box(foamBlocks, 2.2, 0.35, 0.7, foam, 0, 0.175, (i - 1) * 0.8);
+      foamPieces.push(box(foamBlocks, 2.2, 0.35, 0.7, foam, 0, 0.175, (i - 1) * 0.8));
     }
-    box(foamBlocks, 2.2, 0.35, 0.7, foam, 0, 0.525, 0);
+    foamPieces.push(box(foamBlocks, 2.2, 0.35, 0.7, foam, 0, 0.525, 0));
 
     const metalSheets = group("raft-material-metal", -8.8, BACK_Z + 1.1);
+    const metalPieces = [];
     for (let i = 0; i < 4; i++) {
-      box(metalSheets, 2.2, 0.09, 2.6, metal, i * 0.08, 0.045 + i * 0.11, 0);
+      metalPieces.push(box(metalSheets, 2.2, 0.09, 2.6, metal, i * 0.08, 0.045 + i * 0.11, 0));
     }
 
     const lashings = group("raft-rope-coils", -6.7, BACK_Z + 1.1);
@@ -341,8 +362,13 @@ class RiverCrossing extends BaseRoom {
       supply.scale.setScalar(0.65);
       this.addStaticBoxCollider(1.4, 0.5, 1.6, new THREE.Vector3(supply.position.x, 0.25, supply.position.z), 0, `${supply.name}-collider`);
     }
+    for (const piece of logPieces) this.materials.register(piece, "log");
+    for (const piece of plankPieces) this.materials.register(piece, "wood plank");
+    for (const piece of foamPieces) this.materials.register(piece, "foam plank");
+    for (const piece of metalPieces) this.materials.register(piece, "metal sheet");
+    this.materials.register(lashings, "rope");
 
-    const workbench = group("raft-workbench", -3.8, BACK_Z + 1.2);
+    const workbench = group("raft-workbench", -16.3, BACK_Z + 1.2);
     for (let i = 0; i < 5; i++) {
       box(workbench, 3.4, 0.18, 0.3, wood, 0, 1.34, (i - 2) * 0.31);
     }
@@ -415,14 +441,14 @@ class RiverCrossing extends BaseRoom {
     artifact.add(lamp);
     box(lamp, 0.9, 1, 0.18, metal, 0, 0, 0);
     const lens = mesh(lamp, new THREE.SphereGeometry(0.3, 24, 16),
-      ruby, 0, 0, 0.16);
+      ruby.clone(), 0, 0, 0.16);
     lens.scale.z = 0.5;
     const lampLight = new THREE.PointLight(0xff1025, 2, 5, 2);
     lampLight.name = "wall-lamp-red-light";
     lampLight.position.z = 0.4;
     lamp.add(lampLight);
+    this.sourceGemLamp = { jewel, pedestal: artifact, lens, light: lampLight, lit: true };
 
-    // The destination stays unlit until gem-placement mechanics are added.
     const destination = group("third-island-jewel-pedestal", 0, BANK_D + STREAM_D);
     box(destination, 1.6, 0.18, 1.6, stone, 0, 0.09, 0);
     box(destination, 1.15, 1.14, 1.15, stone, 0, 0.75, 0);
@@ -471,13 +497,46 @@ class RiverCrossing extends BaseRoom {
     mesh2.position.set(5, 0.7, -10);
     this.scene.add(mesh2);
 
-    this.setPlayer1(new Player(mesh1, "player1"));
-    this.setPlayer2(new Player(mesh2, "player2"));
+    this.setPlayer1(Player.withModel(mesh1, "player1", 0xd93645));
+    this.setPlayer2(Player.withModel(mesh2, "player2", 0x287bd1));
+  }
+
+  handleKeyDown(event) {
+    if (event.repeat) return;
+    if (!this.puzzle) return;
+    const index = event.code === "KeyE" || event.code === "KeyQ" ? 0
+      : event.code === "KeyM" || event.code === "KeyN" ? 1 : -1;
+    if (index < 0 && event.code !== "KeyT" && event.code !== "KeyH") return;
+    event.preventDefault();
+    if (event.code === "KeyT") this.puzzle.testOrContinue();
+    else if (event.code === "KeyH") this.puzzle.showHint();
+    else if (event.code === "KeyQ" || event.code === "KeyN") this.puzzle.cycle(index === 0 ? this.player1 : this.player2);
+    else this.puzzle.interact(index === 0 ? this.player1 : this.player2, index);
+  }
+
+  movePlayers(delta, movements) {
+    if (this.puzzle?.stage === "complete") return;
+    const locked = player => this.puzzle && (this.puzzle.boarded.has(player) || this.puzzle.travel);
+    super.movePlayers(delta, {
+      movement1: locked(this.player1) ? { forward: 0, right: 0 } : movements.movement1,
+      movement2: locked(this.player2) ? { forward: 0, right: 0 } : movements.movement2,
+    });
   }
 
   startEscape() {
     if (!this.isActive) return false;
     return this.escapeSequence ? this.escapeSequence.start() : false;
+  }
+
+  updateSourceGemLamp() {
+    if (!this.sourceGemLamp) return;
+    const lamp = this.sourceGemLamp;
+    const lit = lamp.jewel.parent === lamp.pedestal;
+    if (lit === lamp.lit) return;
+    lamp.lit = lit;
+    lamp.light.intensity = lit ? 2 : 0;
+    lamp.lens.material.emissiveIntensity = lit ? 1.6 : 0;
+    lamp.lens.material.color.setHex(lit ? 0xc50920 : 0x53141a);
   }
 
   enablePhysics(physicsEngine) {
@@ -490,11 +549,19 @@ class RiverCrossing extends BaseRoom {
     this.controller = new PlayerController(this.physicsEngine);
     this.controller.acticateImpulsesToDynamicBodies(3);
 
+    const { RAPIER, world } = physicsEngine;
+    const endZ = ROOM_D / 2;
+    world.createCollider(
+      RAPIER.ColliderDesc.cuboid(ROOM_W / 2 + 0.7, WALL_H / 2, 0.1)
+        .setTranslation(0, WALL_H / 2, -endZ),
+    );
     this.initInteractables();
   }
 
   animate() {
     const waterTime = Math.min(this.waterClock.getDelta(), 0.05);
+    this.puzzle?.update(waterTime);
+    this.updateSourceGemLamp();
     this.escapeSequence?.update(waterTime);
     this.waterElapsed = (this.waterElapsed || 0) + waterTime;
 
