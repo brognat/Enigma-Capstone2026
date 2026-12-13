@@ -2,6 +2,7 @@ import * as THREE from 'three';
 import Player from '../game/core/Player';
 import PlayerController from '../game/core/PlayerController';
 import BaseRoom from "./BaseRoom";
+import { logger } from '../website/Logger';
 
 const ROOM_W = 20, ROOM_D = 16, WALL_H = 5;
 const INNER_H = 2.5; // maze walls are lower than the outer walls so the camera can see the paths
@@ -223,6 +224,8 @@ class Maze extends BaseRoom {
         const doorState = this.doorMap.get(target);
         if (doorState.used) return null;
 
+        logger.logAction(playerName, `door_interact_${doorState.slug}`);
+
         const now = performance.now();
         doorState.interactions[playerName] = now;
 
@@ -233,6 +236,7 @@ class Maze extends BaseRoom {
             doorState.used = true;
             doorState.interactions.player1 = null;
             doorState.interactions.player2 = null;
+            logger.logAction(playerName, `door_unlocked_${doorState.slug}`);
             return { switchRoom: doorState.slug };
         }
 
