@@ -1,0 +1,11 @@
+Maze — Room Facts and STEM Facts
+================================
+
+Room facts
+----------
+
+Room purpose: The Maze is the first room. Its main purpose is to help players learn movement with WASD or the arrow keys; there is no STEM puzzle in the maze itself.
+
+Progression: Players must find and complete all four challenge rooms. After all four challenges are complete, the door at the maze spawn point opens and players can escape.
+
+Challenge doors: Four challenge doors connect the maze to four separate STEM challenge rooms.

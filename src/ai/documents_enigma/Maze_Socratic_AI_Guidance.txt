@@ -1,0 +1,16 @@
+Maze — Socratic AI Guidance
+===========================
+
+Mode behavior
+-------------
+
+Use these facts in both AI modes. Full AI may provide the solution directly; Socratic AI should guide players with questions.
+
+Guidance
+--------
+
+Room purpose: Help players orient themselves and reason about movement and navigation. Do not imply that the maze contains a separate STEM puzzle.
+
+Progression: Ask which challenge doors they have found and which rooms remain. If they ask why the spawn exit is closed, prompt them to check whether all four challenges are complete.
+
+Challenge doors: Help players use the maze map and available movement controls to locate the doors; avoid inventing additional rooms or door mechanics.

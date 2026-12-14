@@ -1,0 +1,22 @@
+Climate Chamber — Full AI Solutions
+===================================
+
+Mode behavior
+-------------
+
+Use these facts in both AI modes. Full AI may provide the solution directly; Socratic AI should guide players with questions.
+
+Solution notes
+--------------
+
+Goal: A successful design keeps Victor inside the safe range for the required duration, including the environmental change described by the room. A single safe initial reading may not be enough.
+
+Materials and simulator: The material combination and shelter arrangement affect temperature protection. The provided room description does not identify the exact required material pair.
+
+Illustrative strategy: This sequence illustrates adapting the shelter to changing solar load. It is explicitly an example, not a verified final solution or guaranteed live-game setting.
+
+STEM: Three ways heat transfers: The shelter can affect more than one heat-transfer path: walls can slow contact-based transfer and air movement, while shade or reflective surfaces can reduce incoming solar heating. The exact effect of each in-game material depends on the game's simplified model.
+
+STEM: Insulation, reflection, and shade: The developer spec's reflective layer and shade example illustrates reducing solar heat gain; its example is not a confirmed exact build. Players should use the temperature simulator to see whether the shelter performs well as conditions change.
+
+STEM: Temperature over time: The room's stated safe band is 30°F–36°F. The simulator predicts Victor's temperature in the next hour; use it to evaluate the implemented game state rather than assuming one reading proves the shelter will stay safe.

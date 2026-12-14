@@ -1,0 +1,27 @@
+Climate Chamber — Room Facts and STEM Facts
+===========================================
+
+Room facts
+----------
+
+Goal: Players must build a shelter around Victor in the greenhouse to keep him between 30°F and 36°F as the environment changes.
+
+Materials and simulator: Players choose outer-wall and inner-wall materials by interacting with the materials. A wall is built around Victor at the location associated with the selected material. The temperature simulator predicts Victor's temperature in the next hour.
+
+Illustrative strategy: The spec illustrates a possible sequence: cardboard plus fabric while exposed gives 49°F; adding a reflective outer layer and moving to shade gives 34°F initially; when clouds clear, temperature rises to 39°F; adjusting the roof or vent then keeps it around 31–35°F through a restart.
+
+STEM facts
+----------
+
+Three ways heat transfers: Thermal energy moves from warmer regions toward cooler ones. Conduction transfers energy through direct contact, convection transfers energy through moving air or another fluid, and radiation transfers energy through electromagnetic waves such as sunlight.
+
+Insulation, reflection, and shade: Insulation slows heat transfer; it does not stop it completely. A reflective surface can send some incoming radiation away, and shade reduces direct sunlight reaching a surface. These strategies address different heat-transfer pathways.
+
+Temperature over time: A shelter's temperature changes as heat enters and leaves over time. A design that is safe now may become unsafe after outside conditions change, so checking a forecast or later time step matters.
+
+Game details not specified in the supplied materials
+----------------------------------------------------
+
+Not specified in the supplied materials: Exact allowed/required inner-wall and outer-wall materials, shelter arrangement, and safe configuration. Why it matters: The room description does not identify the exact pair; the sequence in the PDF is illustrative.
+
+Not specified in the supplied materials: Required duration, environmental events, and simulator success conditions in the implemented game. Why it matters: The solution depends on staying within 30–36°F as conditions change; implementation details determine the exact successful setup.

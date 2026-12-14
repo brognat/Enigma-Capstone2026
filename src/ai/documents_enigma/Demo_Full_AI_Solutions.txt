@@ -1,0 +1,22 @@
+Demolition Lab — Full AI Solutions
+==================================
+
+Mode behavior
+-------------
+
+Use these facts in both AI modes. Full AI may provide the solution directly; Socratic AI should guide players with questions.
+
+Solution notes
+--------------
+
+Goal: The solution must damage the target enough to collapse it while avoiding excessive damage to supporting structure. Impact location matters as well as impact energy.
+
+Controls: The selected ball, chain length, crane-arm length, and impact point affect the result. The described ledge maneuver uses gravity to swing the ball after the crane moves toward the wall.
+
+Illustrative outcomes: The examples illustrate why impact location and controlled damage matter. They are not confirmed live-game settings or guaranteed outcomes.
+
+STEM: Gravitational potential and kinetic energy: This explains why ball mass and release height can affect impact energy. Only some energy reaches the wall; the exact result also depends on the impact point, ball motion, and structure. The developer spec's numerical examples are illustrative, not universal settings.
+
+STEM: Impact and energy transfer: The room rewards enough damage at the intended target while limiting damage to protected supports. The exact damage model and target location are defined by the game, not by a universal physics rule.
+
+STEM: Levers, torque, and swing: The crane arm and chain help set the ball's position and swing path. Their effects on the game's impact energy and aim depend on the implementation; a longer arm or chain is not automatically the right setting.
