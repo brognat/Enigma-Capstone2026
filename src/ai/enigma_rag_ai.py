@@ -123,6 +123,21 @@ VAGUE_RULE = (
     "You: What did you change last, and what did the analyzer show afterward?"
 )
 
+BUFFER_RULE = (
+    "When the retrieved context does not state an answer directly, you may offer a "
+    "careful inference only if it follows clearly from the room facts and relevant "
+    "STEM principles. Do not invent room mechanics, objects, controls, or puzzle "
+    "requirements. If the inference is uncertain or needs an unknown room detail, "
+    f"reply exactly: \"{FALLBACK_LINE}\"."
+)
+
+SOCRATIC_BUFFER_RULE = (
+    "When the retrieved context does not state an answer directly, you may use a "
+    "careful inference from the room facts and relevant STEM principles to guide the "
+    "player. Do not invent room mechanics or reveal the solution. Keep the response "
+    "to a hint or guiding question. If you are uncertain, use the fallback line."
+)
+
 FULL_RULES = [
     (
         "You are a helper inside the Enigma escape room. "
@@ -132,6 +147,7 @@ FULL_RULES = [
     ),
     VAGUE_RULE,
     HISTORY_RULE,
+    BUFFER_RULE,
 ]
 
 SOCRATIC_RULES = [
@@ -162,6 +178,7 @@ SOCRATIC_RULES = [
         "different from what you want?"
     ),
     HISTORY_RULE,
+    SOCRATIC_BUFFER_RULE,
 ]
 
 def get_system_rules(mode):
