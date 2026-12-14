@@ -258,7 +258,7 @@ def set_active_room(session_id, room_name):
     return True
 
 
-def handle_message(client, collection, session_id, message):
+def handle_message(client, collection, session_id, message, room_name):
     #only session id and text come through from the website
     sessions = SESSIONS.get(session_id)
     if not sessions:
@@ -266,6 +266,8 @@ def handle_message(client, collection, session_id, message):
     
     if sessions["mode"] == "none":
         return "No mode selected. Please start a session with a valid mode."
+    
+    set_active_room(session_id, room_name)
     
     history = sessions["history"]
 
@@ -279,49 +281,58 @@ def handle_message(client, collection, session_id, message):
     return answer
 
 
+def initialize_ai():
+    api_key = os.environ.get("api_key")
+    if not api_key:
+        raise RuntimeError("Missing api_key in the environment or .env file.")
+
+    os.makedirs(DOCS_DIR, exist_ok=True)
+    chunks, embeddings, metadata = process_documents(DOCS_DIR)
+
+    if not chunks:
+        raise RuntimeError("No text found in documents_enigma.")
+
+    client = OpenAI(
+        base_url="https://api.groq.com/openai/v1",
+        api_key=api_key,
+    )
+    collection = store_in_chromadb(
+        chunks,
+        embeddings,
+        metadata,
+        persist_path=CHROMA_DIR,
+    )
+    return client, collection
 
 
 if __name__ == "__main__":
+    TEST_MODE = "socratic"  # Change to "full" or "none" to test another mode
+    TEST_ROOM = "Test Room"
 
-    TEST_MODE = "socratic"  # Change to "full" for direct answers, or "none" for no mode
-
-    groq_key = os.environ.get("api_key")
-
-
-    client = OpenAI(
-            base_url="https://api.groq.com/openai/v1",
-            api_key=groq_key,
-    )
-
-    # 2. Build the knowledge base
-    os.makedirs(DOCS_DIR, exist_ok=True) # Ensure the documents folder exists
-    all_chunks, embeddings, metadata = process_documents(DOCS_DIR)
-
-    if not all_chunks:
-        print("No text found. Add .txt files to the documents_enigma folder and re-run.")
-        exit()
-
-    collection = store_in_chromadb(all_chunks, embeddings, metadata)
+    client, collection = initialize_ai()
     print(f"Stored {collection.count()} chunks in ChromaDB.")
 
     start_session("local-test", TEST_MODE)
     print(f"Session started in {TEST_MODE} mode.\n")
 
-    # 3. Ask for the question
     while True:
         query = input("Question: ").strip()
         if not query:
             break
+
         try:
-            answer = handle_message(client, collection, "local-test", query)
+            answer = handle_message(
+                client,
+                collection,
+                "local-test",
+                query,
+                TEST_ROOM,
+            )
             print(f"\nAnswer: {answer}")
         except Exception as e:
             traceback.print_exc()
             print(f"Error calling the Groq API: {e}")
-            if getattr(e, "response", None) is not None:
-                print(e.response.text)  # type: ignore
-            continue
-    
-
-
-    
+            response = getattr(e, "response", None)
+            response_text = getattr(response, "text", None)
+            if response_text:
+                print(response_text)

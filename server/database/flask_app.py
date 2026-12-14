@@ -19,6 +19,8 @@ from ai import enigma_rag_ai as ai
 app = Flask(__name__)
 db.init_db()
 
+ai_client, ai_collection = ai.initialize_ai()
+
 # One session at a time on one computer, so the server just remembers the current one.
 # (If the server restarts mid-session, call /session/start again.)
 state = {"session_id": None}
@@ -72,6 +74,35 @@ def log_prompt():
         return {"session_id": sid, "instance": n}
     return handle(run)
 
+@app.post("/chat")
+def chat():
+    def run(conn, b):
+        sid = _require_session()
+        message = b.get("message")
+        room_name = b.get("room_name")
+
+        if not isinstance(message, str) or not message.strip():
+            raise ValueError("message must be a non-empty string")
+        if not isinstance(room_name, str) or not room_name.strip():
+            raise ValueError("room_name must be a non-empty string")
+
+        message = message.strip()
+        room_name = room_name.strip()
+
+        reply = ai.handle_message(
+            ai_client, ai_collection, sid, message, room_name
+        )
+        instance = db.log_prompt(
+            conn,
+            sid,
+            message,
+            reply,
+            b.get("prompt_time"),
+            b.get("response_time"),
+        )
+        return {"session_id": sid, "reply": reply, "instance": instance}
+
+    return handle(run)
 
 @app.post("/session/end")
 def session_end():
