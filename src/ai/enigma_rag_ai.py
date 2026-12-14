@@ -46,6 +46,41 @@ def chunk_text(text, chunk_size=500, overlap=50): #500 tokens per chunk with 50 
 model = SentenceTransformer('all-MiniLM-L6-v2')
 
 
+ROOM_BY_PREFIX = {
+    "maze": "Maze",
+    "rl": "Resonance Lab",
+    "demo": "Demolition Lab",
+    "cc": "Climate Chamber",
+    "rc": "River Crossing",
+}
+
+ROOM_ALIASES = {
+    "maze": "Maze",
+    "the maze": "Maze",
+    "resonance lab": "Resonance Lab",
+    "the resonance lab": "Resonance Lab",
+    "demolition lab": "Demolition Lab",
+    "the demolition lab": "Demolition Lab",
+    "climate chamber": "Climate Chamber",
+    "the climate chamber": "Climate Chamber",
+    "river crossing": "River Crossing",
+    "the river crossing": "River Crossing",
+}
+
+
+def room_for_filename(filename):
+    prefix = filename.split("_", 1)[0].casefold()
+    if prefix not in ROOM_BY_PREFIX:
+        raise ValueError(f"Can't identify room for document {filename!r}")
+    return ROOM_BY_PREFIX[prefix]
+
+
+def canonical_room_name(room_name):
+    key = room_name.strip().casefold()
+    if key not in ROOM_ALIASES:
+        raise ValueError(f"Unknown room name: {room_name!r}")
+    return ROOM_ALIASES[key]
+
 def process_documents(folder_path): # Process all text documents in a folder, chunk them, and generate embeddings.
     docs = load_text_files(folder_path)
     all_chunks = []
@@ -55,8 +90,11 @@ def process_documents(folder_path): # Process all text documents in a folder, ch
         chunks = chunk_text(doc["text"])
         for i, chunk in enumerate(chunks):
             all_chunks.append(chunk)
-            metadata.append({"source": doc["filename"], "chunk_index": i})
-
+            metadata.append({
+                "source": doc["filename"],
+                "chunk_index": i,
+                "room": room_for_filename(doc["filename"]),
+            })
     embeddings = model.encode(all_chunks) # Generate embeddings for all chunks using the SentenceTransformer model
     return all_chunks, embeddings, metadata
 
@@ -84,14 +122,14 @@ def store_in_chromadb(all_chunks, embeddings, metadata, persist_path="chroma_sto
     return collection
 
 
-def retrieve_chunks(collection, query, top_k=3):
-    # Embed the query using the same model used for the documents
+def retrieve_chunks(collection, query, room_name, top_k=3):
     query_embedding = model.encode([query]).tolist()
+    room = canonical_room_name(room_name)
 
-    # Ask ChromaDB for the top_k most similar chunks
     results = collection.query(
         query_embeddings=query_embedding,
         n_results=top_k,
+        where={"room": room},
     )
 
     # results["documents"][0] is the list of matched chunk texts
@@ -275,7 +313,9 @@ def handle_message(client, collection, session_id, message, room_name):
     last_question = history[-2]["content"] if len(history) >= 2 else ""
     search_text = f"{last_question} {message}".strip()
 
-    chunks = retrieve_chunks(collection, search_text)
+    chunks = retrieve_chunks(collection, search_text, room_name)
+    if not chunks:
+        return FALLBACK_LINE    
     answer = generate_answer(client, message, chunks, sessions["rules"], history)
 
     return answer
@@ -307,7 +347,7 @@ def initialize_ai():
 
 if __name__ == "__main__":
     TEST_MODE = "socratic"  # Change to "full" or "none" to test another mode
-    TEST_ROOM = "Test Room"
+    TEST_ROOM = "Resonance Lab"  # Change to test another room
 
     client, collection = initialize_ai()
     print(f"Stored {collection.count()} chunks in ChromaDB.")
