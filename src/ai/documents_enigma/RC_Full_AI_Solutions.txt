@@ -1,0 +1,24 @@
+River Crossing — Full AI Solutions
+==================================
+
+Mode behavior
+-------------
+
+Use these facts in both AI modes. Full AI may provide the solution directly; Socratic AI should guide players with questions.
+
+Solution notes
+--------------
+
+Goal: Success requires completing both crossings and delivering the artifact to the target. The river current cannot be turned off.
+
+Raft design: The raft must remain afloat and stable while carrying the artifact. The design must account for both buoyancy and the river current.
+
+Docking and delivery: A successful crossing alone is not the final objective; the artifact must reach the target after both crossings.
+
+Illustrative sequence: The example illustrates that stability and trajectory must both be solved. Exact raft material, size, launch point, payload layout, and thresholds are not provided as final settings.
+
+STEM: Buoyancy and displacement: The raft must support both players and the artifact. Material density matters, but the whole raft's shape, volume, and total loaded weight determine whether it floats; a material name by itself does not guarantee success.
+
+STEM: Balance and stability: The game description makes weight distribution part of the challenge. The artifact and players all contribute to the load; the raft must stay stable enough to carry them across.
+
+STEM: Current, drag, and direction: The two rivers flow in opposite directions, so the current's effect must be considered separately at each crossing. Launch position and raft orientation can change the resulting path in the game's model.

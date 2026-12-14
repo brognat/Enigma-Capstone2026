@@ -1,0 +1,22 @@
+Climate Chamber — Socratic AI Guidance
+======================================
+
+Mode behavior
+-------------
+
+Use these facts in both AI modes. Full AI may provide the solution directly; Socratic AI should guide players with questions.
+
+Guidance
+--------
+
+Goal: Ask players to use the temperature simulator, consider how the environment may change, and adjust the shelter when the forecast leaves the safe range.
+
+Materials and simulator: Prompt players to compare material properties and use the simulator after each meaningful change. Ask whether the projected temperature remains in range over time.
+
+Illustrative strategy: Use the example to prompt anticipation of weather changes and continued simulator checks. Do not state these exact materials or temperatures as the required solution unless confirmed in-game.
+
+STEM: Three ways heat transfers: Ask what is warming Victor in the current situation and which pathway a wall, roof, vent, shade, or reflective surface could affect.
+
+STEM: Insulation, reflection, and shade: Ask whether the problem is heat entering, heat escaping, or changing sunlight. Have players predict how an insulation change differs from adding shade or a reflective layer, then check the simulator.
+
+STEM: Temperature over time: Ask players to inspect the next-hour prediction and consider what environmental change could move the temperature outside the safe range.

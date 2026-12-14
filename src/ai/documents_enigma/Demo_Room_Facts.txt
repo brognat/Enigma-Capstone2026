@@ -1,0 +1,27 @@
+Demolition Lab — Room Facts and STEM Facts
+==========================================
+
+Room facts
+----------
+
+Goal: Players use a crane and wrecking ball to break the wall blocking the exit. The challenge is controlled demolition, not simply using the greatest force.
+
+Controls: The crane controller adjusts the chain length and crane-arm length. Interacting with a wrecking ball selects and mounts it on the crane. A ledge can be used to set up a gravity-driven swing toward the wall.
+
+Illustrative outcomes: The spec's examples show that a 50 kg ball dropped 4 m at an upper location caused 38% damage; a 100 kg ball dropped 5 m at an upper location caused 72%; hitting the center support with the latter example caused a 100% controlled collapse.
+
+STEM facts
+----------
+
+Gravitational potential and kinetic energy: A raised wrecking ball stores gravitational potential energy. As it swings or falls, some of that energy becomes motion (kinetic energy). With other conditions equal, a heavier ball or a greater drop height provides more available gravitational energy.
+
+Impact and energy transfer: During a collision, a moving ball transfers some of its energy to the structure. The result depends on how the ball hits, where it contacts, and how the structure carries the load; greater impact energy does not always create the desired controlled failure.
+
+Levers, torque, and swing: Torque is a turning effect: for the same applied force, a longer perpendicular distance from a pivot creates more torque. A suspended wrecking ball also swings like a pendulum, converting gravitational potential energy into motion and back as it moves.
+
+Game details not specified in the supplied materials
+----------------------------------------------------
+
+Not specified in the supplied materials: Required wrecking-ball material and exact chain/arm/controller settings, if fixed by the implementation. Why it matters: The spec gives illustrative mass, height, and impact examples; the supplied room description emphasizes material, chain, arm, and impact location.
+
+Not specified in the supplied materials: Which support or target location is the intended successful impact point, and the actual damage thresholds. Why it matters: The spec example references a center support, but the exact live target and thresholds must match the implementation.

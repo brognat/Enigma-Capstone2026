@@ -56,8 +56,8 @@ setupForm.addEventListener("submit", (event) => {
     ? "infinity"
     : timeLimitInput.value.trim();
 
-  sessionStorage.setItem("user1Id", `"${user1Id}"`);
-  sessionStorage.setItem("user2Id", `"${user2Id}"`);
+  sessionStorage.setItem("user1Id", user1Id);
+  sessionStorage.setItem("user2Id", user2Id);
   sessionStorage.setItem("aiMode", aiMode);
   sessionStorage.setItem("timeLimit", timeLimit);
   resetRoomProgress(sessionStorage);

@@ -1,0 +1,22 @@
+Demolition Lab — Socratic AI Guidance
+=====================================
+
+Mode behavior
+-------------
+
+Use these facts in both AI modes. Full AI may provide the solution directly; Socratic AI should guide players with questions.
+
+Guidance
+--------
+
+Goal: Ask players to identify the target wall and supports, then reason about where the ball should hit and how settings affect the swing. Encourage testing and reading the result.
+
+Controls: Ask which variable the player wants to change and what effect they expect. Suggest checking the controller and inspecting which ball is mounted; do not invent a specific material or numeric setting.
+
+Illustrative outcomes: Use these examples only to explain the trade-off between force, location, and collateral damage; do not state the example as the required build configuration.
+
+STEM: Gravitational potential and kinetic energy: Ask players how raising the ball or selecting a different mass might change its available energy, and what evidence from the last impact supports their prediction.
+
+STEM: Impact and energy transfer: Ask players to identify what failed or remained intact after a test. Guide them to change either impact location or energy in a controlled way and compare outcomes.
+
+STEM: Levers, torque, and swing: Ask where the pivot is, how changing the crane arm changes the ball's reach, and how the chain length changes the swing path. Encourage the players to separate aiming from increasing impact energy.

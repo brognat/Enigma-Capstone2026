@@ -1,0 +1,16 @@
+Maze — Full AI Solutions
+========================
+
+Mode behavior
+-------------
+
+Use these facts in both AI modes. Full AI may provide the solution directly; Socratic AI should guide players with questions.
+
+Solution notes
+--------------
+
+Room purpose: There is no maze-specific STEM solution. Players navigate to four challenge doors; each door takes them to a separate room with a challenge.
+
+Progression: The progression condition is completion of all four challenges; the spawn-point exit opens afterward.
+
+Challenge doors: The four challenge rooms represented by the supplied specs are the Resonance Lab, Demolition Lab, Climate Chamber, and River Crossing.

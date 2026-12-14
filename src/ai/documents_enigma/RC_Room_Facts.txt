@@ -1,0 +1,27 @@
+River Crossing — Room Facts and STEM Facts
+==========================================
+
+Room facts
+----------
+
+Goal: Players must transport the key artifact across two rivers flowing in opposite directions, then take it to the target location.
+
+Raft design: Players choose raft materials, orient the raft, and distribute the players' and artifact's weight. Material affects whether the raft floats and how quickly it moves; orientation and load distribution affect its direction and stability.
+
+Docking and delivery: Each riverbank has a docking area. The raft automatically docks when it comes within range. After crossing both rivers, players must bring the artifact to the target location to complete the challenge.
+
+Illustrative sequence: The spec's example sequence shows: a narrow raft with centered payload floats but tips; a wider raft with redistributed payload is stable but the current carries it past the target; adjusting upstream launch or orientation then produces a stable crossing and target landing.
+
+STEM facts
+----------
+
+Buoyancy and displacement: Water pushes upward on an immersed object. The buoyant force equals the weight of the water the object displaces. A raft floats when it displaces enough water for buoyancy to balance its total weight; shape matters because it affects how much water is displaced before the raft is submerged.
+
+Balance and stability: A raft can float but still tip. An uneven or off-center load shifts the combined center of mass and can make the raft tilt. Spreading the load more evenly and keeping it low can improve balance, though the exact stability depends on the raft's shape.
+
+Current, drag, and direction: A river current moves water relative to the bank and exerts drag on the raft. The raft's path over the ground depends on its motion relative to the water combined with the water's motion; current can carry a stable raft away from a target.
+
+Game details not specified in the supplied materials
+----------------------------------------------------
+
+Not specified in the supplied materials: Successful raft materials, dimensions, player/artifact load positions, launch point/orientation, and stability thresholds. Why it matters: The PDF illustrates design trade-offs but does not give a final numerical build configuration.

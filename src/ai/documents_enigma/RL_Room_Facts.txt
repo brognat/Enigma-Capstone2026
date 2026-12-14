@@ -1,0 +1,23 @@
+Resonance Lab — Room Facts and STEM Facts
+=========================================
+
+Room facts
+----------
+
+Goal: Players must break the glass barrier blocking the exit by producing sound with the speaker and tuning it with room controls.
+
+Controls: Both players need to stand on the play buttons behind the speaker to play a sound. The water tube and its valves change amplitude; the string behind the speaker changes frequency.
+
+Illustrative settings: The developer spec gives example trials to illustrate resonance: 310 Hz / 78 dB caused minimal vibration; 438 Hz / 64 dB caused strong vibration without fracture; 440 Hz / 78 dB fractured the barrier.
+
+STEM facts
+----------
+
+Resonance: Every object has natural frequencies at which it tends to vibrate. When a repeated sound-driven vibration is close to the glass's natural frequency, energy can build over repeated cycles and produce much larger vibrations. This is resonance.
+
+Frequency and amplitude: Frequency is how many vibration cycles occur per second and is related to pitch. Amplitude describes the size of a wave's oscillation and relates to sound intensity. Frequency and amplitude describe different properties: changing one does not automatically set the other.
+
+Game details not specified in the supplied materials
+----------------------------------------------------
+
+Not specified in the supplied materials: Live target frequency, frequency tolerance, amplitude/fracture threshold, and exact successful control settings. Why it matters: The PDF's numerical trials are illustrative only. The actual values may be tuned in the implementation.

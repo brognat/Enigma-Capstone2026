@@ -1,0 +1,20 @@
+Resonance Lab — Socratic AI Guidance
+====================================
+
+Mode behavior
+-------------
+
+Use these facts in both AI modes. Full AI may provide the solution directly; Socratic AI should guide players with questions.
+
+Guidance
+--------
+
+Goal: Guide players to vary one sound property at a time, compare the glass analyzer and sound analyzer, and look for strong vibration before increasing intensity. Avoid giving the target settings in Socratic mode.
+
+Controls: Ask what each analyzer shows and which control changes frequency versus amplitude. Encourage controlled adjustments rather than changing everything at once.
+
+Illustrative settings: Use the examples only as conceptual evidence that frequency matching and sufficient amplitude are both needed; ask players to read the in-game analyzers.
+
+STEM: Resonance: Ask what changes when the sound frequency gets closer to the glass response. Have players compare readings from both analyzers and distinguish a frequency match from simply turning up the sound.
+
+STEM: Frequency and amplitude: Ask: Which control changes the pitch/frequency? Which reading tells you how strong the sound is? What does the glass analyzer show when the frequency is better matched?

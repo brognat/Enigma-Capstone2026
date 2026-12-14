@@ -1,0 +1,24 @@
+River Crossing — Socratic AI Guidance
+=====================================
+
+Mode behavior
+-------------
+
+Use these facts in both AI modes. Full AI may provide the solution directly; Socratic AI should guide players with questions.
+
+Guidance
+--------
+
+Goal: Ask which way each current flows and where the target is. Help players plan an approach that accounts for current direction on both rivers.
+
+Raft design: Ask players to consider flotation, balance, orientation, and current together. Suggest changing one design factor at a time and checking the raft's response.
+
+Docking and delivery: If players have crossed but not completed the challenge, ask whether the artifact was collected and carried to the target location.
+
+Illustrative sequence: Use the sequence to help players diagnose whether the problem is stability or trajectory, then reason about orientation, load, and current. Do not present an exact raft build as authoritative.
+
+STEM: Buoyancy and displacement: Ask what adds weight to the raft and how raft shape changes displaced water. Have players think about the raft and its load as one system.
+
+STEM: Balance and stability: Ask players to compare left-right and front-back loading. If the raft tips, prompt them to move one load at a time and observe how the tilt changes.
+
+STEM: Current, drag, and direction: Ask which way the water is flowing at this crossing, where the raft is moving relative to the water, and where the current will carry it. Use the result to reason about an upstream start or different orientation.

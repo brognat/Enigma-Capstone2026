@@ -1,0 +1,20 @@
+Resonance Lab — Full AI Solutions
+=================================
+
+Mode behavior
+-------------
+
+Use these facts in both AI modes. Full AI may provide the solution directly; Socratic AI should guide players with questions.
+
+Solution notes
+--------------
+
+Goal: The solution requires both matching the glass's resonant frequency and reaching sufficient amplitude. Loudness alone is not enough.
+
+Controls: Use the sound analyzer to inspect frequency and amplitude and the glass analyzer to observe the glass response to the last sound.
+
+Illustrative settings: These values are illustrative only and may be tuned. Do not present 440 Hz and 78 dB as guaranteed live settings until verified against the running game.
+
+STEM: Resonance: The puzzle uses resonance: match the driving sound frequency to the glass response, then produce enough vibration to exceed the game's fracture threshold. Real fracture also depends on the glass and how energy reaches it; loudness alone does not guarantee breakage.
+
+STEM: Frequency and amplitude: For this puzzle, the string changes frequency and the water tube/valves change amplitude. Fracture needs both suitable frequency matching and sufficient amplitude. Decibel readings are logarithmic, so do not treat a fixed dB change as a simple linear increase in sound energy.
