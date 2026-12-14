@@ -4,3 +4,8 @@ dist
 .DS_Store
 .env
 src/ai/chroma_storage
+__pycache__/
+*.py[cod]
+queue.db
+queue.db-shm
+queue.db-wal
