@@ -11,6 +11,7 @@ const HALL_W = 4, HALL_H = 4, HALL_LEN = 8;
 const CELL = 2; // world size of one maze grid cell
 const BACK_Z = -ROOM_D / 2;
 const DOOR_COOP_WINDOW_SEC = 2; // seconds both players have to interact with the same door
+const DOOR_OPEN_DURATION_SEC = 5; // seconds an unlocked door remains open before closing and re-locking
 
 const v = (x, y, z) => new THREE.Vector3(x, y, z);
 
@@ -75,6 +76,7 @@ class Maze extends BaseRoom {
             { x: -ROOM_W / 2 + gapW * 3 + HALL_W * 2.5, color: 0x20d8ff, slug: "climate" },
             { x: -ROOM_W / 2 + gapW * 4 + HALL_W * 3.5, color: 0xc13cff, slug: "river" },
         ];
+
         // Back wall sections between the exits and along both sides.
         for (let i = 0; i <= exits.length; i++) {
             const gapX = -ROOM_W / 2 + gapW / 2 + i * (HALL_W + gapW);
@@ -118,7 +120,7 @@ class Maze extends BaseRoom {
             x, y: 0, z, width: doorWidth, height: doorHeight,
         });
 
-        // World-space backing mesh so registerInteractable() places the collider at the doorway entrance
+        // Backing mesh used by registerInteractable() for both interaction detection and solid collision while closed
         const doorBacking = new THREE.Mesh(
             new THREE.BoxGeometry(doorWidth, doorHeight, 0.4),
             new THREE.MeshBasicMaterial({ visible: false })
@@ -132,6 +134,7 @@ class Maze extends BaseRoom {
             width: doorWidth,
             height: doorHeight,
             open: false,
+            openRemainingSec: 0,
             completed: false,
         };
         this.doors.push(door);
@@ -211,19 +214,6 @@ class Maze extends BaseRoom {
         this.initInteractables();
     }
 
-    #syncDoorCollider(door) {
-        if (!door.collider) return;
-        door.panel.updateWorldMatrix(true, false);
-        const center = new THREE.Vector3(door.width / 2, door.height / 2, 0)
-            .applyMatrix4(door.panel.matrixWorld);
-        const rotation = new THREE.Quaternion();
-        door.panel.getWorldQuaternion(rotation);
-        door.collider.setTranslation(center);
-        door.collider.setRotation(rotation);
-        this.physicsEngine.world.propagateModifiedBodyPositionsToColliders();
-        this.physicsEngine.world.updateSceneQueries();
-    }
-
     interact(playerName, actionType) {
         // Player 1 uses 'e' (actionType 0); Player 2 uses '/' (actionType 1)
         const isValidAction =
@@ -236,7 +226,8 @@ class Maze extends BaseRoom {
         if (!target || !this.doorMap.has(target)) return null;
 
         const doorState = this.doorMap.get(target);
-        if (doorState.used) return null;
+        // Ignore presses if this room was already entered or the door is currently swinging open
+        if (doorState.used || doorState.door.open) return null;
 
         logger.logAction(playerName, `door_interact_${doorState.slug}`);
 
@@ -246,13 +237,17 @@ class Maze extends BaseRoom {
         const { player1: p1Time, player2: p2Time } = doorState.interactions;
         const windowMs = DOOR_COOP_WINDOW_SEC * 1000;
 
+        // Unlock and open the door for DOOR_OPEN_DURATION_SEC once both players interact within the co-op window
         if (p1Time !== null && p2Time !== null && Math.abs(p1Time - p2Time) <= windowMs) {
-            doorState.used = true;
-            doorState.door.open = true;
             doorState.interactions.player1 = null;
             doorState.interactions.player2 = null;
+
+            doorState.door.open = true;
+            doorState.door.openRemainingSec = DOOR_OPEN_DURATION_SEC;
+            // Disable the solid backing collider so players can walk through the doorway while open
+            doorState.door.backing?.userData?.collider?.setEnabled(false);
+
             logger.logAction(playerName, `door_unlocked_${doorState.slug}`);
-            return { switchRoom: doorState.slug };
         }
 
         return null;
@@ -261,9 +256,24 @@ class Maze extends BaseRoom {
     animate(time, { delta, deltaTime = delta ?? 0 } = {}) {
         for (const door of this.doors) {
             if (door.open) {
+                // Swing the door panel open to 90 degrees
                 door.panel.rotation.y = Math.min(
                     Math.PI / 2,
                     door.panel.rotation.y + deltaTime * 2
+                );
+
+                // Count down the open window, close the door and restore collision if time expires
+                door.openRemainingSec -= deltaTime;
+                if (door.openRemainingSec <= 0) {
+                    door.open = false;
+                    door.openRemainingSec = 0;
+                    door.backing?.userData?.collider?.setEnabled(true);
+                }
+            } else if (door.panel.rotation.y > 0) {
+                // Smoothly swing a closed/timed-out door back to its shut position
+                door.panel.rotation.y = Math.max(
+                    0,
+                    door.panel.rotation.y - deltaTime * 2
                 );
             }
         }
