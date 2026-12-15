@@ -369,18 +369,12 @@ class ResonanceLab extends BaseRoom {
     enablePhysics(physicsEngine) {
         this.physicsEngine = physicsEngine;
         this.physicsEngine.addScene(this.scene);
-        this.addPlayerBoundary(ROOM_W, WALL_H, 0.2, 0, WALL_H / 2, ROOM_D / 2);
 
         this.player1.enablePhysics(this.physicsEngine);
         this.player2.enablePhysics(this.physicsEngine);
 
         this.controller = new PlayerController(this.physicsEngine);
         this.controller.acticateImpulsesToDynamicBodies(3);
-        this.controller.characterController.enableAutostep(0.25, 0.1, false);
-        this.controller.characterController.enableSnapToGround(0.3);
-        this.controller.verticalSpeed = -3;
-        this.addPlayerBoundary(ROOM_W, 0.1, ROOM_D + HALL_LEN,
-            0, -0.05, -HALL_LEN / 2);
 
         this.initInteractables();
     }
@@ -399,60 +393,6 @@ class ResonanceLab extends BaseRoom {
     get soundPressureLevel() {
         return this.waterLevel === 0 ? -Infinity :
             MIN_TANK_DB + this.waterLevel * (MAX_TANK_DB - MIN_TANK_DB);
-    }
-
-    nearExitDoor(player) {
-        const position = player.mesh.position;
-        return position.z >= this.exitDoorPosition.z &&
-            Math.hypot(position.x - this.exitDoorPosition.x,
-                position.z - this.exitDoorPosition.z) <= 1.8;
-    }
-
-    nearestControl(player) {
-        const options = [...this.apparatus.valves, this.apparatus.tuner];
-        return options.map(object => {
-            const position = object.getWorldPosition(new THREE.Vector3());
-            return { object, distance: Math.hypot(
-                player.mesh.position.x - position.x, player.mesh.position.z - position.z,
-            ) };
-        }).filter(option => option.distance <= 1.65)
-            .sort((a, b) => a.distance - b.distance)[0]?.object;
-    }
-
-    handleKeyDown(event) {
-        if (event.repeat) return;
-        const player = event.code === "KeyE" ? this.player1 :
-            event.code === "KeyM" ? this.player2 : null;
-        if (!player) return;
-        event.preventDefault();
-        if (this.tunerOperator === player) {
-            this.tunerOperator = null;
-            return;
-        }
-        const control = this.nearestControl(player);
-        if (control === this.apparatus.tuner) {
-            if (!this.tunerOperator) this.tunerOperator = player;
-        } else if (control) {
-            this.waterLevel = THREE.MathUtils.clamp(
-                this.waterLevel + (control === this.apparatus.valves[0] ? 0.1 : -0.1), 0, 1,
-            );
-            control.rotation.z += control === this.apparatus.valves[0] ? Math.PI / 4 : -Math.PI / 4;
-        }
-    }
-
-    movePlayers(deltaTime, movements) {
-        const operator = this.tunerOperator;
-        if (operator) {
-            const movement = operator === this.player1 ? movements.movement1 : movements.movement2;
-            this.tunerPosition = THREE.MathUtils.clamp(
-                this.tunerPosition + movement.right * deltaTime * 0.08, 0, 1,
-            );
-            movements = {
-                ...movements,
-                [operator === this.player1 ? "movement1" : "movement2"]: { forward: 0, right: 0 },
-            };
-        }
-        super.movePlayers(deltaTime, movements);
     }
 
     #updateGlass(time, deltaTime) {
@@ -498,36 +438,8 @@ class ResonanceLab extends BaseRoom {
         }
     }
 
-    #updateExit(deltaTime) {
-        if (this.glassBroken &&
-            [this.player1, this.player2].some(player => this.nearExitDoor(player))) {
-            this.doorOpen = true;
-        }
-        if (this.doorOpen) {
-            this.apparatus.exit.rotation.y = Math.min(Math.PI / 2,
-                this.apparatus.exit.rotation.y + deltaTime);
-        }
-        if (this.doorOpen && !this.completed) {
-            this.completed = true;
-            this.onPuzzleComplete?.();
-        }
-    }
-
     animate(time, { delta, deltaTime = delta ?? 0 } = {}) {
-        const players = [this.player1, this.player2];
-        const occupants = this.apparatus.pads.map(({ pad, button }) => {
-            const standing = players.filter(player => {
-                const position = player.mesh.position;
-                const feet = position.y - player.mesh.geometry.parameters.height / 2;
-                return Math.hypot(position.x - pad.position.x, position.z - pad.position.z) <= 0.68 &&
-                    feet >= 0.1 && feet <= 0.3;
-            });
-            button.position.y = standing.length ? -0.05 : 0;
-            return standing;
-        });
-        this.playing = occupants[0].some(first => occupants[1].some(second => first !== second));
         this.#updateGlass(time, deltaTime);
-        this.#updateExit(deltaTime);
         this.#updateReadouts();
 
         const { water, tuner } = this.apparatus;
@@ -565,24 +477,6 @@ class ResonanceLab extends BaseRoom {
                     index === 0 ? 4 : this.frequency * 0.01);
                 display.texture.needsUpdate = true;
             }
-        }
-
-        for (const [index, player] of players.entries()) {
-            const prompt = document.getElementById(`player${index + 1}-material-prompt`);
-            if (!prompt) continue;
-            const key = index === 0 ? "E" : "M";
-            const name = index === 0 ? "Red" : "Blue";
-            const control = this.nearestControl(player);
-            let text = "";
-            if (this.tunerOperator === player) {
-                text = `${name}: ${index === 0 ? "A/D" : "Left/Right"} - Adjust Frequency | ${key} - Release`;
-            } else if (control === tuner) {
-                if (!this.tunerOperator) text = `${name}: ${key} - Adjust Frequency`;
-            } else if (control) {
-                text = `${name}: ${key} - ${control === this.apparatus.valves[0] ? "Increase" : "Decrease"} Water`;
-            }
-            if (prompt.textContent !== text) prompt.textContent = text;
-            prompt.hidden = !text;
         }
     }
 }

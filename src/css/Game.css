@@ -35,45 +35,19 @@
 	background: rgba(0, 0, 0, 0.78);
 }
 
+#hud,
 #climate-status {
-	position: static;
-	max-width: 100%;
-	margin: 4px 0;
-	border-radius: 6px;
-	text-align: center;
-}
-
-#hud {
-	position: static;
-	max-width: 100%;
-	border-radius: 6px;
-	text-align: center;
-	transform: none;
-	white-space: pre-line;
-	pointer-events: none;
-}
-
-.game-guidance {
-	position: absolute;
-	z-index: 2;
 	bottom: 20px;
 	left: 50%;
 	max-width: calc(100% - 24px);
+	border-radius: 6px;
+	text-align: center;
 	transform: translateX(-50%);
 	pointer-events: none;
-	text-align: center;
 }
 
-.material-prompts {
-	text-align: center;
-}
-
-.material-prompts p:not([hidden]) {
-	margin: 4px 0;
-	border-radius: 6px;
-	padding: 8px 12px;
-	color: var(--color-text);
-	background: rgba(0, 0, 0, 0.78);
+#hud {
+	white-space: pre-line;
 }
 
 #scene-status,

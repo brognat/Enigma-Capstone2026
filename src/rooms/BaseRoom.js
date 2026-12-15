@@ -108,20 +108,6 @@ class BaseRoom {
         this.player2.translate(translation2);
     }
 
-    syncPlayerPosition(player) {
-        player.body.setTranslation(player.mesh.position, true);
-        this.physicsEngine.world.propagateModifiedBodyPositionsToColliders();
-        this.physicsEngine.world.updateSceneQueries();
-    }
-
-    addPlayerBoundary(width, height, depth, x, y, z) {
-        const { RAPIER, world } = this.physicsEngine;
-        world.createCollider(
-            RAPIER.ColliderDesc.cuboid(width / 2, height / 2, depth / 2)
-                .setTranslation(x, y, z)
-        );
-    }
-
     initInteractables() {
         for (const { mesh, onInteract } of this.pendingInteractables) {
             this.addInteractable(mesh, onInteract);

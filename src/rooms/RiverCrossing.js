@@ -6,8 +6,6 @@ import { addOutdoorBackWall } from "./OutdoorBackWall.js";
 import { addOutdoorForest } from "./OutdoorForest.js";
 import UfoEscape from "./UfoEscape.js";
 import { assetLoader } from "../game/core/AssetLoader.js";
-import RiverMaterials from "./RiverMaterials.js";
-import RaftPuzzle from "./RaftPuzzle.js";
 
 const ROOM_W = 36;
 const TERRAIN_W = 160;
@@ -24,10 +22,6 @@ class RiverCrossing extends BaseRoom {
     this.streams = [];
     this.watermills = [];
     this.waterClock = new THREE.Clock();
-    this.materials = new RiverMaterials(this.scene, [
-      document.getElementById("player1-material-prompt"),
-      document.getElementById("player2-material-prompt"),
-    ]);
     this.build();
   }
 
@@ -199,9 +193,6 @@ class RiverCrossing extends BaseRoom {
     this.#buildDocks();
     this.#buildChallengeObjects();
     const destination = this.scene.getObjectByName("third-island-jewel-pedestal");
-    this.puzzle = new RaftPuzzle(this, this.scene.getObjectByName("artifact-jewel"), destination, {
-      feedback: document.getElementById("raft-feedback"),
-    });
     this.escapeSequence = new UfoEscape(this.camera, destination.position);
     this.scene.add(this.escapeSequence);
     addOutdoorForest(this.scene, ROOM_W, [
@@ -362,11 +353,6 @@ class RiverCrossing extends BaseRoom {
       supply.scale.setScalar(0.65);
       this.addStaticBoxCollider(1.4, 0.5, 1.6, new THREE.Vector3(supply.position.x, 0.25, supply.position.z), 0, `${supply.name}-collider`);
     }
-    for (const piece of logPieces) this.materials.register(piece, "log");
-    for (const piece of plankPieces) this.materials.register(piece, "wood plank");
-    for (const piece of foamPieces) this.materials.register(piece, "foam plank");
-    for (const piece of metalPieces) this.materials.register(piece, "metal sheet");
-    this.materials.register(lashings, "rope");
 
     const workbench = group("raft-workbench", -16.3, BACK_Z + 1.2);
     for (let i = 0; i < 5; i++) {
@@ -501,28 +487,6 @@ class RiverCrossing extends BaseRoom {
     this.setPlayer2(Player.withModel(mesh2, "player2", 0x287bd1));
   }
 
-  handleKeyDown(event) {
-    if (event.repeat) return;
-    if (!this.puzzle) return;
-    const index = event.code === "KeyE" || event.code === "KeyQ" ? 0
-      : event.code === "KeyM" || event.code === "KeyN" ? 1 : -1;
-    if (index < 0 && event.code !== "KeyT" && event.code !== "KeyH") return;
-    event.preventDefault();
-    if (event.code === "KeyT") this.puzzle.testOrContinue();
-    else if (event.code === "KeyH") this.puzzle.showHint();
-    else if (event.code === "KeyQ" || event.code === "KeyN") this.puzzle.cycle(index === 0 ? this.player1 : this.player2);
-    else this.puzzle.interact(index === 0 ? this.player1 : this.player2, index);
-  }
-
-  movePlayers(delta, movements) {
-    if (this.puzzle?.stage === "complete") return;
-    const locked = player => this.puzzle && (this.puzzle.boarded.has(player) || this.puzzle.travel);
-    super.movePlayers(delta, {
-      movement1: locked(this.player1) ? { forward: 0, right: 0 } : movements.movement1,
-      movement2: locked(this.player2) ? { forward: 0, right: 0 } : movements.movement2,
-    });
-  }
-
   startEscape() {
     if (!this.isActive) return false;
     return this.escapeSequence ? this.escapeSequence.start() : false;
@@ -560,7 +524,6 @@ class RiverCrossing extends BaseRoom {
 
   animate() {
     const waterTime = Math.min(this.waterClock.getDelta(), 0.05);
-    this.puzzle?.update(waterTime);
     this.updateSourceGemLamp();
     this.escapeSequence?.update(waterTime);
     this.waterElapsed = (this.waterElapsed || 0) + waterTime;

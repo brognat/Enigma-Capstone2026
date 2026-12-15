@@ -4,7 +4,6 @@
   "type": "module",
   "scripts": {
     "dev": "vite",
-    "ai": "python src/ai/server.py",
     "build": "vite build",
     "preview": "vite preview"
   },

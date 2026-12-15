@@ -2,7 +2,6 @@ import * as THREE from 'three';
 import Player from "../game/core/Player.js";
 import PlayerController from "../game/core/PlayerController.js";
 import BaseRoom from "./BaseRoom.js";
-import DemolitionPuzzle from "./DemolitionPuzzle.js";
 import { addMazeStyleDoor } from "./Door.js";
 
 const ROOM_W = 26, ROOM_D = 16, WALL_H = 6;
@@ -21,7 +20,6 @@ class DemolitionLab extends BaseRoom {
     constructor(canvasWidth, canvasHeight) {
         super(canvasWidth, canvasHeight);
         this.build();
-        this.puzzle = new DemolitionPuzzle(this);
     }
 
     build() {
@@ -267,53 +265,18 @@ class DemolitionLab extends BaseRoom {
     enablePhysics(physicsEngine) {
         this.physicsEngine = physicsEngine;
         this.physicsEngine.addScene(this.scene);
-        this.addPlayerBoundary(ROOM_W, WALL_H, 0.2, 0, WALL_H / 2, ROOM_D / 2);
-        this.exitBarrier = physicsEngine.world.createCollider(
-            physicsEngine.RAPIER.ColliderDesc.cuboid(1.9 / 2, WALL_H / 2, 0.2 / 2)
-                .setTranslation(this.exitDoorPosition.x, WALL_H / 2, BACK_Z - 0.2),
-        );
 
         this.player1.enablePhysics(this.physicsEngine);
         this.player2.enablePhysics(this.physicsEngine);
 
         this.controller = new PlayerController(this.physicsEngine);
         this.controller.acticateImpulsesToDynamicBodies(3);
-        this.controller.characterController.enableAutostep(0.5, 0.3, false);
-        this.controller.characterController.enableSnapToGround(0.5);
-        this.controller.verticalSpeed = -3;
 
         // Make all intercatble objects that were waiting on the physics engine interactable
         this.initInteractables();
-        this.puzzle.enablePhysics(physicsEngine);
     }
 
-    handleKeyDown(event) {
-        if (event.repeat) return;
-        const player = event.code === "KeyE" ? this.player1 :
-            event.code === "KeyM" ? this.player2 : null;
-        if (!player) return;
-        event.preventDefault();
-        this.puzzle.interact(player);
-    }
-
-    movePlayers(delta, movements) {
-        const operator = this.puzzle.operator;
-        let direction = 0;
-        if (operator === this.player1) {
-            direction = movements.movement1.right;
-        } else if (operator === this.player2) {
-            direction = movements.movement2.right;
-        }
-        this.puzzle.moveCrane(delta, direction);
-        super.movePlayers(delta, {
-            movement1: operator === this.player1 ? { forward: 0, right: 0 } : movements.movement1,
-            movement2: operator === this.player2 ? { forward: 0, right: 0 } : movements.movement2,
-        });
-    }
-
-    animate(time, { delta = 0 } = {}) {
-        this.puzzle.update(delta);
-    }
+    animate(time, { delta = 0 } = {}) {}
 }
 
 export default DemolitionLab;

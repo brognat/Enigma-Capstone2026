@@ -23,10 +23,6 @@ class Maze extends BaseRoom {
     constructor(canvasWidth, canvasHeight) {
         super(canvasWidth, canvasHeight);
         this.doors = [];
-        this.canEnterRoom = () => true;
-        this.onEnterRoom = () => {};
-        this.onDoorStatus = () => {};
-        this.transitioning = false;
         this.doorMap = new Map();
         this.build();
     }
@@ -89,7 +85,6 @@ class Maze extends BaseRoom {
         const hallMidZ = BACK_Z - HALL_LEN / 2;
         const hallBackZ = BACK_Z - HALL_LEN;
 
-
         for (const { x, color, room } of exits) {
             this.#plane(HALL_W, WALL_H - HALL_H, v(x, HALL_H + (WALL_H - HALL_H) / 2, BACK_Z));
             this.#plane(HALL_W, HALL_LEN, v(x, 0, hallMidZ), 0, -Math.PI / 2, false, this.createStoneMaterial(HALL_W, HALL_LEN, "floor"));
@@ -124,6 +119,17 @@ class Maze extends BaseRoom {
         });
         const door = { x, z, room, panel, width: doorWidth, height: doorHeight, collider: null, open: false, completed: false };
         this.doors.push(door);
+
+        this.registerInteractable(panel.children[0], `door-${room}`);
+        this.doorMap.set(`door-${room}`, {
+            slug: room,
+            door,
+            used: false,
+            interactions: {
+                player1: null,
+                player2: null,
+            },
+        });
         return door;
     }
 
@@ -178,13 +184,6 @@ class Maze extends BaseRoom {
     enablePhysics(physicsEngine) {
         this.physicsEngine = physicsEngine;
         this.physicsEngine.addScene(this.scene);
-        for (const door of this.doors) {
-            door.collider = physicsEngine.world.createCollider(
-                physicsEngine.RAPIER.ColliderDesc.cuboid(door.width / 2, door.height / 2, door.height * 0.02),
-            );
-            if (door.collider) this.#syncDoorCollider(door);
-        }
-        this.addPlayerBoundary(ROOM_W, WALL_H, 0.2, 0, WALL_H / 2, ROOM_D / 2);
 
         this.player1.enablePhysics(this.physicsEngine);
         this.player2.enablePhysics(this.physicsEngine);
@@ -209,83 +208,42 @@ class Maze extends BaseRoom {
         this.physicsEngine.world.updateSceneQueries();
     }
 
-    setCompletedRooms(completedRooms) {
-        for (const door of this.doors) {
-            door.completed = completedRooms.includes(door.room);
-            door.light.visible = !door.completed;
-            if (door.completed) {
-                door.open = false;
-                door.panel.rotation.y = 0;
-                if (door.collider) this.#syncDoorCollider(door);
-            }
+    interact(playerName, actionType) {
+        // Player 1 uses 'e' (actionType 0); Player 2 uses '/' (actionType 1)
+        const isValidAction =
+            (playerName === "player1" && actionType === 0) ||
+            (playerName === "player2" && actionType === 1);
+        if (!isValidAction) return null;
+
+        const player = playerName === "player1" ? this.player1 : this.player2;
+        const target = player?.getInRange().at(0);
+        if (!target || !this.doorMap.has(target)) return null;
+
+        const doorState = this.doorMap.get(target);
+        if (doorState.used) return null;
+
+        logger.logAction(playerName, `door_interact_${doorState.slug}`);
+
+        const now = performance.now();
+        doorState.interactions[playerName] = now;
+
+        const { player1: p1Time, player2: p2Time } = doorState.interactions;
+        const windowMs = DOOR_COOP_WINDOW_SEC * 1000;
+
+        if (p1Time !== null && p2Time !== null && Math.abs(p1Time - p2Time) <= windowMs) {
+            doorState.used = true;
+            doorState.door.open = true;
+            doorState.interactions.player1 = null;
+            doorState.interactions.player2 = null;
+            logger.logAction(playerName, `door_unlocked_${doorState.slug}`);
+            return { switchRoom: doorState.slug };
         }
+
+        return null;
     }
 
-    returnFromRoom(room) {
-        const door = this.doors.find(entry => entry.room === room);
-        if (!door) throw new Error(`No maze door found for room "${room}".`);
-
-        for (const [index, player] of [this.player1, this.player2].entries()) {
-            player.mesh.geometry.computeBoundingBox();
-            const height = -player.mesh.geometry.boundingBox.min.y + 0.1;
-            player.mesh.position.set(door.x + (index === 0 ? -0.55 : 0.55), height, door.z + 2.5);
-            if (player.body) {
-                player.body.setTranslation(player.mesh.position, true);
-                player.body.setNextKinematicTranslation(player.mesh.position);
-            }
-        }
-        if (this.physicsEngine) {
-            this.physicsEngine.world.propagateModifiedBodyPositionsToColliders();
-            this.physicsEngine.world.updateSceneQueries();
-        }
-        this.transitioning = false;
-    }
-
-        animate(time, { delta, deltaTime = delta ?? 0 } = {}) {
-        if (!this.player1 || !this.player2) return;
-
-        const players = [this.player1, this.player2];
-
-        if (this.transitioning) {
-            const playerNearDoor = this.doors.some(door =>
-                players.some(({ mesh }) =>
-                    Math.abs(mesh.position.x - door.x) < 1.45 &&
-                    mesh.position.z < door.z + 1.8 &&
-                    mesh.position.z > door.z - 1
-                )
-            );
-
-            if (playerNearDoor) return;
-            this.transitioning = false;
-        }
-
-        let doorStatus = null;
-
+    animate(time, { delta, deltaTime = delta ?? 0 } = {}) {
         for (const door of this.doors) {
-            const nearbyIndex = players.findIndex(({ mesh }) =>
-                Math.abs(mesh.position.x - door.x) < 1.45 &&
-                mesh.position.z < door.z + 1.8 &&
-                mesh.position.z > door.z - 1
-            );
-
-            if (nearbyIndex !== -1 && !door.open) {
-                const playerName = nearbyIndex === 0
-                    ? "player1"
-                    : "player2";
-
-                if (door.completed) {
-                    doorStatus = "completed";
-                } else if (this.canEnterRoom(door.room)) {
-                    logger.logAction(playerName, `door_interact_${door.room}`);
-
-                    door.open = true;
-
-                    logger.logAction(playerName, `door_unlocked_${door.room}`);
-                } else {
-                    doorStatus = "locked";
-                }
-            }
-
             if (door.open) {
                 door.panel.rotation.y = Math.min(
                     Math.PI / 2,
@@ -293,29 +251,8 @@ class Maze extends BaseRoom {
                 );
 
                 if (door.collider) this.#syncDoorCollider(door);
-
-                const enteringIndex = players.findIndex(({ mesh }) =>
-                    Math.abs(mesh.position.x - door.x) < 1 &&
-                    mesh.position.z < door.z - 0.15
-                );
-
-                if (door.panel.rotation.y >= Math.PI / 2 &&
-                    enteringIndex !== -1) {
-
-                    const playerName = enteringIndex === 0
-                        ? "player1"
-                        : "player2";
-
-                    this.transitioning = true;
-
-                    logger.logAction(playerName, `door_entered_${door.room}`);
-
-                    this.onEnterRoom(door.room);
-                    return;
-                }
             }
         }
-
-        this.onDoorStatus(doorStatus);
     }
+}
 export default Maze;
