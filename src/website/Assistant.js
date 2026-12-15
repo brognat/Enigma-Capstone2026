@@ -1,3 +1,5 @@
+import { logger } from "./Logger.js";
+
 // ============================================================================
 // TODO (Flask + AI Integration): Waiting on enigma_rag_ai.py to be integrated
 // into the Flask server (flask_app.py). Once the Flask AI route is ready:
@@ -74,6 +76,8 @@ function appendMessage(companion, text, role, mode) {
 }
 
 function setChatOpen(companion, isOpen) {
+  const wasOpen = !companion.panel.hidden;
+
   companion.panel.hidden = !isOpen;
   companion.toggle.setAttribute("aria-expanded", String(isOpen));
   companion.toggle.setAttribute(
@@ -81,6 +85,10 @@ function setChatOpen(companion, isOpen) {
     isOpen ? "Close game guide chat" : "Open game guide chat",
   );
   openCompanion = isOpen ? companion : null;
+
+  if (wasOpen !== isOpen) {
+    logger.logAction("player1", isOpen ? "chat_opened" : "chat_closed");
+  }
 
   if (isOpen) {
     companion.panel.querySelector(".robot-chat-input").focus();
@@ -113,6 +121,7 @@ companions.forEach((companion) => {
   // Per-turn state to lock input while waiting and restore text on error/timeout
   let isWaitingForReply = false;
   let pendingMessage = null;
+  let pendingPromptTime = null;
   let replyTimeoutId = null;
 
   // Finalizes a turn on reply (keeps input clear) or failure (restores prompt)
@@ -123,14 +132,27 @@ companions.forEach((companion) => {
     replyTimeoutId = null;
 
     if (replyText !== null) {
+      const responseTime = logger.getElapsedTime();
       appendMessage(companion, replyText, "assistant", selectedAiMode);
+
+      if (pendingMessage !== null && pendingPromptTime !== null) {
+        logger.logPrompt(
+          pendingMessage,
+          replyText,
+          pendingPromptTime,
+          responseTime,
+        );
+      }
+
       pendingMessage = null;
+      pendingPromptTime = null;
     } else if (errorText !== null) {
       appendMessage(companion, errorText, "assistant", selectedAiMode);
       if (pendingMessage) {
         input.value = pendingMessage;
-        pendingMessage = null;
       }
+      pendingMessage = null;
+      pendingPromptTime = null;
     }
 
     isWaitingForReply = false;
@@ -157,12 +179,18 @@ companions.forEach((companion) => {
     const message = input.value.trim();
     if (!message || isWaitingForReply) return;
 
+    const promptTime = logger.getElapsedTime();
     appendMessage(companion, message, "user", selectedAiMode);
     pendingMessage = message;
+    pendingPromptTime = promptTime;
     input.value = "";
     isWaitingForReply = true;
     input.disabled = true;
     sendButton.disabled = true;
+
+    if (logger.sessionId === null) {
+      await logger.initSession();
+    }
 
     replyTimeoutId = setTimeout(() => {
       finishTurn({
@@ -178,11 +206,6 @@ companions.forEach((companion) => {
 
     // Flask implementation (uncomment when implementing ai)
     /*
-    const aiMode =
-      selectedAiMode === "collaborative" ? "socratic" : selectedAiMode;
-    const rawSessionId = sessionStorage.getItem("sessionId");
-    const sessionId = rawSessionId ? Number(rawSessionId) : null;
-
     try {
       const response = await fetch(
         `${AI_API_CONFIG.BASE_URL}${AI_API_CONFIG.ENDPOINTS.chat}`,
@@ -190,8 +213,8 @@ companions.forEach((companion) => {
           method: "POST",
           headers: { "Content-Type": "application/json" },
           body: JSON.stringify({
-            session_id: sessionId,
-            mode: aiMode,
+            session_id: logger.sessionId,
+            mode: logger.aiMode,
             message,
           }),
         },
@@ -211,6 +234,24 @@ companions.forEach((companion) => {
       });
     }
     */
+  });
+
+  // Flushes an in-flight prompt if the player leaves or finishes the room before a reply arrives
+  window.addEventListener("pagehide", () => {
+    if (
+      isWaitingForReply &&
+      pendingMessage !== null &&
+      pendingPromptTime !== null
+    ) {
+      logger.logPrompt(
+        pendingMessage,
+        "[No response - session ended]",
+        pendingPromptTime,
+        logger.getElapsedTime(),
+      );
+      pendingMessage = null;
+      pendingPromptTime = null;
+    }
   });
 
   companion.toggle.addEventListener("click", () => {
