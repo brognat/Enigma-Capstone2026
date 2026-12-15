@@ -70,10 +70,10 @@ class Maze extends BaseRoom {
         // Four exits in the back wall ordered left-to-right; each hallway gets its own light color and target room.
         const gapW = (ROOM_W - 4 * HALL_W) / 5;
         const exits = [
-            { x: -ROOM_W / 2 + gapW + HALL_W / 2, color: 0xff3344, room: "climate", slug: "climate" },
-            { x: -ROOM_W / 2 + gapW * 2 + HALL_W * 1.5, color: 0xffc928, room: "demolition", slug: "demolition" },
-            { x: -ROOM_W / 2 + gapW * 3 + HALL_W * 2.5, color: 0x20d8ff, room: "resonance", slug: "resonance" },
-            { x: -ROOM_W / 2 + gapW * 4 + HALL_W * 3.5, color: 0xc13cff, room: "river", slug: "river" },
+            { x: -ROOM_W / 2 + gapW + HALL_W / 2, color: 0xff3344, slug: "resonance" },
+            { x: -ROOM_W / 2 + gapW * 2 + HALL_W * 1.5, color: 0xffc928, slug: "demolition" },
+            { x: -ROOM_W / 2 + gapW * 3 + HALL_W * 2.5, color: 0x20d8ff, slug: "climate" },
+            { x: -ROOM_W / 2 + gapW * 4 + HALL_W * 3.5, color: 0xc13cff, slug: "river" },
         ];
         // Back wall sections between the exits and along both sides.
         for (let i = 0; i <= exits.length; i++) {
@@ -85,14 +85,14 @@ class Maze extends BaseRoom {
         const hallMidZ = BACK_Z - HALL_LEN / 2;
         const hallBackZ = BACK_Z - HALL_LEN;
 
-        for (const { x, color, room } of exits) {
+        for (const { x, color, slug } of exits) {
             this.#plane(HALL_W, WALL_H - HALL_H, v(x, HALL_H + (WALL_H - HALL_H) / 2, BACK_Z));
             this.#plane(HALL_W, HALL_LEN, v(x, 0, hallMidZ), 0, -Math.PI / 2, false, this.createStoneMaterial(HALL_W, HALL_LEN, "floor"));
             this.#plane(HALL_LEN, HALL_H, v(x - HALL_W / 2, HALL_H / 2, hallMidZ), Math.PI / 2);
             this.#plane(HALL_LEN, HALL_H, v(x + HALL_W / 2, HALL_H / 2, hallMidZ), -Math.PI / 2);
             this.#plane(0.5, HALL_H, v(x - 1.75, HALL_H / 2, hallBackZ));
             this.#plane(0.5, HALL_H, v(x + 1.75, HALL_H / 2, hallBackZ));
-            const door = this.#addHallDoor(x, hallBackZ, room);
+            const door = this.#addHallDoor(x, hallBackZ, slug);
 
             const hallLight = new THREE.PointLight(color, 30, 20);
             hallLight.position.set(x, 3, BACK_Z - HALL_LEN + 2);
@@ -111,18 +111,34 @@ class Maze extends BaseRoom {
         this.scene.add(mesh);
     }
 
-    #addHallDoor(x, z, room) {
+    #addHallDoor(x, z, slug) {
         const doorWidth = 3;
         const doorHeight = HALL_H;
         const panel = addMazeStyleDoor(this.scene, {
             x, y: 0, z, width: doorWidth, height: doorHeight,
         });
-        const door = { x, z, room, panel, width: doorWidth, height: doorHeight, collider: null, open: false, completed: false };
+
+        // World-space backing mesh so registerInteractable() places the collider at the doorway entrance
+        const doorBacking = new THREE.Mesh(
+            new THREE.BoxGeometry(doorWidth, doorHeight, 0.4),
+            new THREE.MeshBasicMaterial({ visible: false })
+        );
+        doorBacking.position.set(x, doorHeight / 2, z);
+        this.scene.add(doorBacking);
+
+        const door = {
+            x, z, slug, panel,
+            backing: doorBacking,
+            width: doorWidth,
+            height: doorHeight,
+            open: false,
+            completed: false,
+        };
         this.doors.push(door);
 
-        this.registerInteractable(panel.children[0], `door-${room}`);
-        this.doorMap.set(`door-${room}`, {
-            slug: room,
+        this.registerInteractable(doorBacking, `door-${slug}`);
+        this.doorMap.set(`door-${slug}`, {
+            slug,
             door,
             used: false,
             interactions: {
@@ -249,8 +265,6 @@ class Maze extends BaseRoom {
                     Math.PI / 2,
                     door.panel.rotation.y + deltaTime * 2
                 );
-
-                if (door.collider) this.#syncDoorCollider(door);
             }
         }
     }
