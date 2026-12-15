@@ -1,11 +1,10 @@
 import { logger } from "./Logger.js";
+/** TODO on this file
+ * 1) Remove and replace echo response (line: 199) for flask implementation
+ * 2) Edit or remove REPLY_TIMEOUT_MS (line: 28), if needed. If removing remove all instances
+ * replyTimeoutId
+ */
 
-// ============================================================================
-// TODO (Flask + AI Integration): Waiting on enigma_rag_ai.py to be integrated
-// into the Flask server (flask_app.py). Once the Flask AI route is ready:
-//   1. Confirm ENDPOINTS.chat matches the Flask route (proxied via /api).
-//   2. Comment out the Local Echo block and uncomment the fetch() block below.
-// ============================================================================
 const AI_API_CONFIG = {
   BASE_URL: "/api",
   ENDPOINTS: {
@@ -173,7 +172,7 @@ companions.forEach((companion) => {
     }
   });
 
-  // Submits the user's message, locks the input with a timeout fallback, and requests an AI reply
+  // Submits the user's message
   form.addEventListener("submit", async (event) => {
     event.preventDefault();
     const message = input.value.trim();
@@ -198,43 +197,12 @@ companions.forEach((companion) => {
       });
     }, REPLY_TIMEOUT_MS);
 
-    // TODO: Remove once Flask is implemented
+    // TODO: Remove and replace for flask implementation
     // Local echo test implementation
     setTimeout(() => {
       finishTurn({ replyText: `[Local Echo] ${message}` });
     }, 300);
 
-    // Flask implementation (uncomment when implementing ai)
-    /*
-    try {
-      const response = await fetch(
-        `${AI_API_CONFIG.BASE_URL}${AI_API_CONFIG.ENDPOINTS.chat}`,
-        {
-          method: "POST",
-          headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({
-            session_id: logger.sessionId,
-            mode: logger.aiMode,
-            room: logger.currentRoom,
-            message,
-          }),
-        },
-      );
-      if (!response.ok) {
-        throw new Error(`HTTP ${response.status}`);
-      }
-      const data = await response.json();
-      if (!data || typeof data.reply !== "string" || !data.reply.trim()) {
-        throw new Error("Empty AI reply");
-      }
-      finishTurn({ replyText: data.reply.trim() });
-    } catch (error) {
-      console.warn("[Assistant] Failed to fetch AI reply:", error);
-      finishTurn({
-        errorText: "I couldn't reach the A.I. assistant. Please try again.",
-      });
-    }
-    */
   });
 
   // Flushes an in-flight prompt if the player leaves or finishes the room before a reply arrives
