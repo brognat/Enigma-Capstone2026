@@ -12,6 +12,7 @@ const CELL = 2; // world size of one maze grid cell
 const BACK_Z = -ROOM_D / 2;
 const DOOR_COOP_WINDOW_SEC = 2; // seconds both players have to interact with the same door
 const DOOR_OPEN_DURATION_SEC = 5; // seconds an unlocked door remains open before closing and re-locking
+const REQUIRED_ROOMS = ["resonance", "demolition", "climate"]; // rooms that must be entered before the river door unlocks
 
 const v = (x, y, z) => new THREE.Vector3(x, y, z);
 
@@ -128,8 +129,8 @@ class Maze extends BaseRoom {
         doorBacking.position.set(x, doorHeight / 2, z);
         this.scene.add(doorBacking);
 
-        // Side guide colliders behind the doorway so players walking through stay inside the exit lane
-        const guideDepth = 5
+        // Side and rear guide colliders behind the doorway so players walking through stay inside the exit lane
+        const guideDepth = 5;
         this.addStaticBoxCollider(0.3, doorHeight, guideDepth, v(x - doorWidth / 2 - 0.15, doorHeight / 2, z - (guideDepth / 2)));
         this.addStaticBoxCollider(0.3, doorHeight, guideDepth, v(x + doorWidth / 2 + 0.15, doorHeight / 2, z - (guideDepth / 2)));
         this.addStaticBoxCollider(doorWidth, doorHeight, 0.4, v(x, doorHeight / 2, z - guideDepth));
@@ -232,8 +233,8 @@ class Maze extends BaseRoom {
         if (!player?.mesh) return false;
 
         // Player.zone includes the player's collider half-extents plus its sensor padding
-        const zoneHalf = player.zone?.halfExtents?.()
-        const doorHalf = door.backing?.userData?.collider?.halfExtents?.()
+        const zoneHalf = player.zone?.halfExtents?.();
+        const doorHalf = door.backing?.userData?.collider?.halfExtents?.();
 
         if (!zoneHalf) return false;
 
@@ -254,6 +255,12 @@ class Maze extends BaseRoom {
         }
     }
 
+    // Keeps the river crossing door locked until all prerequisite challenge rooms have been entered
+    #isDoorLocked(slug) {
+        if (slug !== "river") return false;
+        return REQUIRED_ROOMS.some((reqSlug) => !this.doorMap.get(`door-${reqSlug}`)?.used);
+    }
+
     interact(playerName, actionType) {
         // Player 1 uses 'e' (actionType 0); Player 2 uses '/' (actionType 1)
         const isValidAction =
@@ -266,10 +273,14 @@ class Maze extends BaseRoom {
         if (!target || !this.doorMap.has(target)) return null;
 
         const doorState = this.doorMap.get(target);
-        // Ignore presses if this room was already entered or the door is currently swinging open
-        if (doorState.used || doorState.door.open) return null;
 
         logger.logAction(playerName, `door_interact_${doorState.slug}`);
+
+        // Prevent unlocking while prerequisite rooms remain unvisited, logging the attempt silently
+        if (this.#isDoorLocked(doorState.slug)) return null;
+
+        // Ignore presses if this room was already entered or the door is currently swinging open
+        if (doorState.used || doorState.door.open) return null;
 
         const now = performance.now();
         doorState.interactions[playerName] = now;
@@ -317,8 +328,7 @@ class Maze extends BaseRoom {
             this.player1.removeFromRange(`door-${door.slug}`);
             this.player2.removeFromRange(`door-${door.slug}`);
 
-            // Stage both players in the corridor outside this hallway's entrance for their eventual return
-
+            // Stage both players in the hallway just outside this door for their eventual return
             this.#movePlayerTo(this.player1, this.player1.mesh.position.x, door.z + 3);
             this.#movePlayerTo(this.player2, this.player2.mesh.position.x, door.z + 3);
 
