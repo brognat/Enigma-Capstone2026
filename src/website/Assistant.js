@@ -1,3 +1,16 @@
+// ============================================================================
+// TODO (Flask + AI Integration): Waiting on enigma_rag_ai.py to be integrated
+// into the Flask server (flask_app.py). Once the Flask AI route is ready:
+//   1. Confirm ENDPOINTS.chat matches the Flask route (proxied via /api).
+//   2. Comment out the Local Echo block and uncomment the fetch() block below.
+// ============================================================================
+const AI_API_CONFIG = {
+  BASE_URL: "/api",
+  ENDPOINTS: {
+    chat: "/chat", // POST { session_id, mode, message } -> { reply }
+  },
+};
+
 const savedAiMode = sessionStorage.getItem("aiMode");
 const selectedAiMode = ["full", "collaborative", "none"].includes(savedAiMode)
   ? savedAiMode
@@ -7,6 +20,7 @@ const greetings = {
   collaborative:
     "Hi! I'm your A.I. collaborator, here to help you and your team escape!",
 };
+
 // Timeout window before restoring the user's message if no reply arrives
 const REPLY_TIMEOUT_MS = 15000;
 
@@ -137,8 +151,8 @@ companions.forEach((companion) => {
     }
   });
 
-  // Submits the user's message, locks the input with a timeout fallback, and triggers a local echo
-  form.addEventListener("submit", (event) => {
+  // Submits the user's message, locks the input with a timeout fallback, and requests an AI reply
+  form.addEventListener("submit", async (event) => {
     event.preventDefault();
     const message = input.value.trim();
     if (!message || isWaitingForReply) return;
@@ -156,10 +170,47 @@ companions.forEach((companion) => {
       });
     }, REPLY_TIMEOUT_MS);
 
-    // Temporary local echo until Logger.js and the two-function AI bridge are wired in
+    // TODO: Remove once Flask is implemented
+    // Local echo test implementation
     setTimeout(() => {
       finishTurn({ replyText: `[Local Echo] ${message}` });
     }, 300);
+
+    // Flask implementation (uncomment when implementing ai)
+    /*
+    const aiMode =
+      selectedAiMode === "collaborative" ? "socratic" : selectedAiMode;
+    const rawSessionId = sessionStorage.getItem("sessionId");
+    const sessionId = rawSessionId ? Number(rawSessionId) : null;
+
+    try {
+      const response = await fetch(
+        `${AI_API_CONFIG.BASE_URL}${AI_API_CONFIG.ENDPOINTS.chat}`,
+        {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            session_id: sessionId,
+            mode: aiMode,
+            message,
+          }),
+        },
+      );
+      if (!response.ok) {
+        throw new Error(`HTTP ${response.status}`);
+      }
+      const data = await response.json();
+      if (!data || typeof data.reply !== "string" || !data.reply.trim()) {
+        throw new Error("Empty AI reply");
+      }
+      finishTurn({ replyText: data.reply.trim() });
+    } catch (error) {
+      console.warn("[Assistant] Failed to fetch AI reply:", error);
+      finishTurn({
+        errorText: "I couldn't reach the A.I. assistant. Please try again.",
+      });
+    }
+    */
   });
 
   companion.toggle.addEventListener("click", () => {
