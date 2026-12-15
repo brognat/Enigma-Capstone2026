@@ -1,6 +1,6 @@
 // rooms/BaseRoom.js
 import * as THREE from 'three';
-import { assetLoader } from '../game/core/AssetLoader';
+import { assetLoader } from '../game/core/AssetLoader.js';
 
 class BaseRoom {
     constructor(canvasWidth, canvasHeight) {

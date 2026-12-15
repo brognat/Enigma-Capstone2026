@@ -43,11 +43,11 @@
 	border-radius: 6px;
 	text-align: center;
 	transform: translateX(-50%);
+	pointer-events: none;
 }
 
 #hud {
 	white-space: pre-line;
-	pointer-events: none;
 }
 
 #scene-status,
@@ -89,6 +89,10 @@
 
 .game-page .finish-room {
 	position: static;
+}
+
+.game-page .finish-room[hidden] {
+	display: none;
 }
 
 #room-scene {

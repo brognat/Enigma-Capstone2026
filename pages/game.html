@@ -100,19 +100,15 @@
       <label class="robot-chat-label" for="robot-chat-input"
         >Your message</label
       >
-      <div class="robot-chat-composer">
+      <form class="robot-chat-composer">
         <textarea
           id="robot-chat-input"
           class="robot-chat-input"
           rows="2"
           placeholder="Type a message..."
-          aria-describedby="robot-chat-note"
         ></textarea>
-        <button type="button" disabled>Send</button>
-      </div>
-      <p class="robot-chat-note" id="robot-chat-note">
-        Preview only. Messages are not sent.
-      </p>
+        <button type="submit" disabled>Send</button>
+      </form>
     </section>
     <section
       class="robot-chat"
@@ -142,19 +138,15 @@
       <label class="robot-chat-label" for="collaborative-robot-chat-input"
         >Your message</label
       >
-      <div class="robot-chat-composer">
+      <form class="robot-chat-composer">
         <textarea
           id="collaborative-robot-chat-input"
           class="robot-chat-input"
           rows="2"
           placeholder="Type a message..."
-          aria-describedby="collaborative-robot-chat-note"
         ></textarea>
-        <button type="button" disabled>Send</button>
-      </div>
-      <p class="robot-chat-note" id="collaborative-robot-chat-note">
-        Preview only. Messages are not sent.
-      </p>
+        <button type="submit" disabled>Send</button>
+      </form>
     </section>
     <script type="module" src="../src/website/Assistant.js"></script>
     <script type="module" src="../src/game/GameLoop.js"></script>

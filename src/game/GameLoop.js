@@ -164,6 +164,11 @@ class GameLoop {
             titleEl.textContent = config.title;
         }
 
+        const finishEl = document.getElementById("finish-room");
+        if (finishEl) {
+            finishEl.href = config.slug === "maze" ? "./complete.html" : "./game.html";
+        }
+
         const hudEl = document.getElementById("hud");
         if (hudEl) {
             hudEl.dataset.room = config.slug;
@@ -294,6 +299,7 @@ class GameLoop {
             if (event.key === 's') this.movement1.forward = - 1;
             if (event.key === 'a') this.movement1.right = - 1;
             if (event.key === 'd') this.movement1.right = 1;
+
 
             // Movement input for player 2
             if (event.key === 'ArrowUp') this.movement2.forward = 1;
