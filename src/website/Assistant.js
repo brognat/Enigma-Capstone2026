@@ -7,6 +7,9 @@ const greetings = {
   collaborative:
     "Hi! I'm your A.I. collaborator, here to help you and your team escape!",
 };
+// Timeout window before restoring the user's message if no reply arrives
+const REPLY_TIMEOUT_MS = 15000;
+
 const companions = [
   ...document.querySelectorAll(".robot-face[data-ai-mode]"),
 ].map((toggle) => ({
@@ -20,11 +23,25 @@ const companions = [
 }));
 
 let openCompanion = null;
-const sessionId =
-  sessionStorage.getItem("aiSessionId") || crypto.randomUUID();
-sessionStorage.setItem("aiSessionId", sessionId);
 
-function appendMessage(companion, text, role) {
+// Clones the robot icon for dynamically appended assistant messages
+function createAvatar(toggle, mode) {
+  const wrapper = document.createElement("span");
+  wrapper.className = "robot-chat-avatar";
+  wrapper.setAttribute("aria-hidden", "true");
+
+  const avatar = document.createElement("span");
+  avatar.className = `robot-face robot-face--${mode}`;
+  avatar.replaceChildren(
+    ...Array.from(toggle.children, (child) => child.cloneNode(true)),
+  );
+
+  wrapper.append(avatar);
+  return wrapper;
+}
+
+// Appends a user or assistant message bubble to the chat log and scrolls to the bottom
+function appendMessage(companion, text, role, mode) {
   const row = document.createElement("div");
   row.className = `robot-chat-row robot-chat-row--${role}`;
 
@@ -32,6 +49,11 @@ function appendMessage(companion, text, role) {
   message.className = "robot-chat-message";
   message.textContent = text;
   row.append(message);
+
+  if (role === "assistant") {
+    row.append(createAvatar(companion.toggle, mode));
+  }
+
   companion.messages.append(row);
   companion.messages.scrollTop = companion.messages.scrollHeight;
   return message;
@@ -74,8 +96,38 @@ companions.forEach((companion) => {
   const form = companion.panel.querySelector(".robot-chat-composer");
   const sendButton = form.querySelector('button[type="submit"]');
 
-  input.addEventListener("input", () => {
+  // Per-turn state to lock input while waiting and restore text on error/timeout
+  let isWaitingForReply = false;
+  let pendingMessage = null;
+  let replyTimeoutId = null;
+
+  // Finalizes a turn on reply (keeps input clear) or failure (restores prompt)
+  function finishTurn({ replyText = null, errorText = null } = {}) {
+    if (!isWaitingForReply) return;
+
+    clearTimeout(replyTimeoutId);
+    replyTimeoutId = null;
+
+    if (replyText !== null) {
+      appendMessage(companion, replyText, "assistant", selectedAiMode);
+      pendingMessage = null;
+    } else if (errorText !== null) {
+      appendMessage(companion, errorText, "assistant", selectedAiMode);
+      if (pendingMessage) {
+        input.value = pendingMessage;
+        pendingMessage = null;
+      }
+    }
+
+    isWaitingForReply = false;
+    input.disabled = false;
     sendButton.disabled = !input.value.trim();
+    input.focus();
+  }
+
+  // Enables Send only when the input has text and no reply is pending
+  input.addEventListener("input", () => {
+    sendButton.disabled = isWaitingForReply || !input.value.trim();
   });
 
   input.addEventListener("keydown", (event) => {
@@ -85,46 +137,29 @@ companions.forEach((companion) => {
     }
   });
 
-  form.addEventListener("submit", async (event) => {
+  // Submits the user's message, locks the input with a timeout fallback, and triggers a local echo
+  form.addEventListener("submit", (event) => {
     event.preventDefault();
     const message = input.value.trim();
-    if (!message || sendButton.disabled) return;
+    if (!message || isWaitingForReply) return;
 
-    appendMessage(companion, message, "user");
+    appendMessage(companion, message, "user", selectedAiMode);
+    pendingMessage = message;
     input.value = "";
+    isWaitingForReply = true;
     input.disabled = true;
     sendButton.disabled = true;
 
-    try {
-      const response = await fetch("/api/chat", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
-          sessionId,
-          mode: selectedAiMode === "collaborative" ? "socratic" : "full",
-          message,
-        }),
+    replyTimeoutId = setTimeout(() => {
+      finishTurn({
+        errorText: "I couldn't reach the A.I. assistant. Please try again.",
       });
-      const result = await response.json();
+    }, REPLY_TIMEOUT_MS);
 
-      if (!response.ok || typeof result.reply !== "string") {
-        throw new Error(result.error || "The assistant request failed.");
-      }
-
-      appendMessage(companion, result.reply, "assistant");
-    } catch (error) {
-      console.error("Unable to send chat message:", error);
-      appendMessage(
-        companion,
-        "I couldn't reach the A.I. assistant. Please try again.",
-        "assistant",
-      );
-      input.value = message;
-    } finally {
-      input.disabled = false;
-      sendButton.disabled = !input.value.trim();
-      input.focus();
-    }
+    // Temporary local echo until Logger.js and the two-function AI bridge are wired in
+    setTimeout(() => {
+      finishTurn({ replyText: `[Local Echo] ${message}` });
+    }, 300);
   });
 
   companion.toggle.addEventListener("click", () => {
@@ -136,8 +171,6 @@ companions.forEach((companion) => {
     .addEventListener("click", () => {
       setChatOpen(companion, false);
     });
-
-  setChatOpen(companion, true);
 });
 
 document.addEventListener("keydown", (event) => {
