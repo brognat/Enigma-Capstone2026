@@ -139,10 +139,10 @@ class BaseRoom {
                     this.physicsEngine.RAPIER.ActiveCollisionTypes.DEFAULT |
                     this.physicsEngine.RAPIER.ActiveCollisionTypes.KINEMATIC_FIXED
                 ),
-            // If attached to a rigid body, pass it here; otherwise leave blank for fixed world colliders
         );
 
         collider.userData = { name: onInteract };
+        mesh.userData.collider = collider;
     }
 
     registerPhysicsMesh(mesh, mass, restitution = 0) {
