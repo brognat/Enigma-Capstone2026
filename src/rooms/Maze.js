@@ -128,6 +128,12 @@ class Maze extends BaseRoom {
         doorBacking.position.set(x, doorHeight / 2, z);
         this.scene.add(doorBacking);
 
+        // Side guide colliders behind the doorway so players walking through stay inside the exit lane
+        const guideDepth = 5
+        this.addStaticBoxCollider(0.3, doorHeight, guideDepth, v(x - doorWidth / 2 - 0.15, doorHeight / 2, z - (guideDepth / 2)));
+        this.addStaticBoxCollider(0.3, doorHeight, guideDepth, v(x + doorWidth / 2 + 0.15, doorHeight / 2, z - (guideDepth / 2)));
+        this.addStaticBoxCollider(doorWidth, doorHeight, 0.4, v(x, doorHeight / 2, z - guideDepth));
+
         const door = {
             x, z, slug, panel,
             backing: doorBacking,
@@ -214,6 +220,40 @@ class Maze extends BaseRoom {
         this.initInteractables();
     }
 
+    // Determines whether a player has stepped across the doorway plane into the exit
+    #isPlayerPastDoor(player, door) {
+        if (!player?.mesh) return false;
+        const { x, z } = player.mesh.position;
+        return z <= door.z && Math.abs(x - door.x) <= HALL_W * 1.5;
+    }
+
+    // Checks whether the player's interaction sensor box overlaps the door backing collider
+    #isPlayerInDoorRange(player, door) {
+        if (!player?.mesh) return false;
+
+        // Player.zone includes the player's collider half-extents plus its sensor padding
+        const zoneHalf = player.zone?.halfExtents?.()
+        const doorHalf = door.backing?.userData?.collider?.halfExtents?.()
+
+        if (!zoneHalf) return false;
+
+        const { x, z } = player.mesh.position;
+        return (
+            Math.abs(x - door.x) <= doorHalf.x + zoneHalf.x &&
+            Math.abs(z - door.z) <= doorHalf.z + zoneHalf.z
+        );
+    }
+
+    // Keeps both the Three.js mesh and Rapier kinematic body aligned when repositioning a player
+    #movePlayerTo(player, x, z) {
+        if (!player?.mesh) return;
+        player.mesh.position.set(x, player.mesh.position.y, z);
+        if (player.body) {
+            player.body.setTranslation(player.mesh.position, true);
+            player.body.setNextKinematicTranslation(player.mesh.position);
+        }
+    }
+
     interact(playerName, actionType) {
         // Player 1 uses 'e' (actionType 0); Player 2 uses '/' (actionType 1)
         const isValidAction =
@@ -253,22 +293,68 @@ class Maze extends BaseRoom {
         return null;
     }
 
-    animate(time, { delta, deltaTime = delta ?? 0 } = {}) {
+    #doorIsOpen(door, deltaTime) {
+        // Swing the door panel open to 90 degrees
+        door.panel.rotation.y = Math.min(
+            Math.PI / 2,
+            door.panel.rotation.y + deltaTime * 2
+        );
+
+        // Transition to the target room once both players cross the open doorway
+        if (
+            this.#isPlayerPastDoor(this.player1, door) &&
+            this.#isPlayerPastDoor(this.player2, door)
+        ) {
+            const doorState = this.doorMap.get(`door-${door.slug}`);
+            if (doorState) doorState.used = true;
+
+            // Seal the door so it stays closed once players return from the room
+            door.open = false;
+            door.openRemainingSec = 0;
+            door.panel.rotation.y = 0;
+            door.backing?.userData?.collider?.setEnabled(true);
+
+            this.player1.removeFromRange(`door-${door.slug}`);
+            this.player2.removeFromRange(`door-${door.slug}`);
+
+            // Stage both players in the corridor outside this hallway's entrance for their eventual return
+
+            this.#movePlayerTo(this.player1, this.player1.mesh.position.x, door.z + 3);
+            this.#movePlayerTo(this.player2, this.player2.mesh.position.x, door.z + 3);
+
+            return { switchRoom: door.slug };
+        }
+
+        // Count down the open window, close the door and restore collision if time expires
+        door.openRemainingSec -= deltaTime;
+        if (door.openRemainingSec <= 0) {
+            door.open = false;
+            door.openRemainingSec = 0;
+            door.backing?.userData?.collider?.setEnabled(true);
+
+            for (const player of [this.player1, this.player2]) {
+                // Return any single player who stepped past the threshold back into the hallway before re-locking
+                if (
+                    player?.mesh &&
+                    Math.abs(player.mesh.position.x - door.x) <= HALL_W * 1.5 &&
+                    player.mesh.position.z <= door.z + 0.35
+                ) {
+                    this.#movePlayerTo(player, player.mesh.position.x, door.z + 3);
+                }
+
+                // Restore door range for players still standing at the doorway after re-lock
+                if (this.#isPlayerInDoorRange(player, door) && !player.getInRange().includes(`door-${door.slug}`)) {
+                    player.addToRange(`door-${door.slug}`);
+                }
+            }
+        }
+    }
+
+    animate(time, deltaTime, inputs) {
         for (const door of this.doors) {
             if (door.open) {
-                // Swing the door panel open to 90 degrees
-                door.panel.rotation.y = Math.min(
-                    Math.PI / 2,
-                    door.panel.rotation.y + deltaTime * 2
-                );
-
-                // Count down the open window, close the door and restore collision if time expires
-                door.openRemainingSec -= deltaTime;
-                if (door.openRemainingSec <= 0) {
-                    door.open = false;
-                    door.openRemainingSec = 0;
-                    door.backing?.userData?.collider?.setEnabled(true);
-                }
+                const switchRoom = this.#doorIsOpen(door, deltaTime); 
+                if (switchRoom) return switchRoom;
             } else if (door.panel.rotation.y > 0) {
                 // Smoothly swing a closed/timed-out door back to its shut position
                 door.panel.rotation.y = Math.max(
@@ -277,6 +363,8 @@ class Maze extends BaseRoom {
                 );
             }
         }
+
+        return null;
     }
 }
 export default Maze;

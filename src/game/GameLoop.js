@@ -386,7 +386,8 @@ class GameLoop {
         room.isActive = true;
         this.room = room;
         this.activeConfig = resolvedConfig;
-        if (resolvedConfig?.slug != 'maze') {
+        // Record room entry and update active room context for both puzzle rooms and maze returns
+        if (resolvedConfig?.slug) {
             logger.setCurrentRoom(resolvedConfig.slug);
             logger.logAction("player1", "enter_room", resolvedConfig.slug);
         }
@@ -457,15 +458,18 @@ class GameLoop {
             });
         }
 
-        this.room.animate(elapsed, {
-            delta,
+        // Animate and allow rooms to trigger a room transition during their per-frame update
+        const result = this.room.animate(elapsed, delta, {
             movement1: this.movement1,
             movement2: this.movement2,
         });
+        if (result?.switchRoom) {
+            this.switchRoom(result.switchRoom);
+        }
 
         this.renderer.render(this.scene, this.camera);
     }
 }
 
 // Game entry
-window.gameLoop = new GameLoop();
+export const gameLoop = new GameLoop();
