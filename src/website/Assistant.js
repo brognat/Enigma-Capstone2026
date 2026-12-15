@@ -9,7 +9,7 @@ import { logger } from "./Logger.js";
 const AI_API_CONFIG = {
   BASE_URL: "/api",
   ENDPOINTS: {
-    chat: "/chat", // POST { session_id, mode, message } -> { reply }
+    chat: "/chat", // POST { session_id, mode, room, message } -> { reply }
   },
 };
 
@@ -215,6 +215,7 @@ companions.forEach((companion) => {
           body: JSON.stringify({
             session_id: logger.sessionId,
             mode: logger.aiMode,
+            room: logger.currentRoom,
             message,
           }),
         },
