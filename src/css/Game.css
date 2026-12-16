@@ -39,7 +39,7 @@
 #climate-status {
 	bottom: 20px;
 	left: 50%;
-	max-width: calc(100% - 24px);
+	max-width: calc(100% - 460px);
 	border-radius: 6px;
 	text-align: center;
 	transform: translateX(-50%);
@@ -48,6 +48,66 @@
 
 #hud {
 	white-space: pre-line;
+}
+
+/* Persistent bottom-corner interaction prompts for Player 1 & Player 2 */
+.interact-prompt {
+	position: absolute;
+	bottom: 20px;
+	z-index: 2;
+	margin: 0;
+	padding: 8px 14px;
+	border: 1px solid rgba(244, 234, 215, 0.14);
+	border-radius: 6px;
+	font-size: 0.9rem;
+	white-space: nowrap;
+	pointer-events: none;
+	user-select: none;
+	background: rgba(0, 0, 0, 0.45);
+	transition:
+		color 0.15s ease,
+		background-color 0.15s ease,
+		border-color 0.15s ease,
+		box-shadow 0.15s ease;
+
+	/* Dimmed text while out of range: */
+	color: rgba(244, 234, 215, 0.32);
+
+	/* To test empty/blank boxes when idle instead of dimmed text, comment out the
+	   color line above and uncomment the line below: */
+	/* color: transparent; */
+}
+
+.interact-prompt kbd {
+	border: 1px solid currentColor;
+	border-radius: 3px;
+	padding: 1px 5px;
+	font: inherit;
+	font-weight: 700;
+}
+
+.interact-prompt--p1 {
+	left: 24px;
+}
+
+.interact-prompt--p2 {
+	/* Offset from the bottom-right robot chat button so they never overlap */
+	right: 112px;
+}
+
+.interact-prompt.is-active {
+	color: var(--color-text);
+	background: rgba(0, 0, 0, 0.85);
+}
+
+.interact-prompt--p1.is-active {
+	border-color: #ff4d4d;
+	box-shadow: 0 0 12px rgba(255, 77, 77, 0.35);
+}
+
+.interact-prompt--p2.is-active {
+	border-color: #4da6ff;
+	box-shadow: 0 0 12px rgba(77, 166, 255, 0.35);
 }
 
 #scene-status,
@@ -269,6 +329,14 @@
 	color: #ffffff;
 	background: rgba(255, 255, 255, 0.12);
 	font-size: clamp(24px, 4vw, 48px);
+}
+
+@media (max-width: 900px) {
+	#hud,
+	#climate-status {
+		bottom: 64px;
+		max-width: calc(100% - 24px);
+	}
 }
 
 @media (max-width: 600px) {

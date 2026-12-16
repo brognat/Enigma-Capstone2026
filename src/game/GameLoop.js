@@ -25,9 +25,8 @@ const ROOM_CONFIGS = [
         title: "The Climate Chamber",
         label: "The Climate Chamber",
         sceneLabel: "A sunlit greenhouse with soil planters along its glass walls, grass and trees outside, Victor, a color-changing temperature display, and a stone back building",
+        hud: "Combine different materials to build a shelter around a temperature-sensitive character and protect them from the temperature changes.\nRed: W A S D | Blue: Arrow keys",
         shadows: true,
-        statusId: "climate-status",
-        status: "Victor is sensitive to the temperature. Keep him within his desired range of 30-36 F!",
     },
     {
         slug: "demolition",
@@ -35,7 +34,7 @@ const ROOM_CONFIGS = [
         title: "Break the Wall",
         label: "Crane room",
         sceneLabel: "Crane room with a wrecking ball and an exit",
-        hud: "Use the crane and its wrecking ball to break the wall and reach the exit.\nRed: W A S D | Blue: Arrow keys",
+        hud: "Control a crane and change the wrecking ball material to break through a wall blocking the exit.\nRed: W A S D | Blue: Arrow keys",
         shadows: true,
         focusable: true,
     },
@@ -45,6 +44,7 @@ const ROOM_CONFIGS = [
         title: "Sound Shatter",
         label: "Sound Shatter",
         sceneLabel: "Sound Shatter room with a speaker and glass pane",
+        hud: "Create a tune by mixing different frequencies and amplitudes to shatter a glass barrier blocking the exit.\nRed: W A S D | Blue: Arrow keys",
     },
     {
         slug: "river",
@@ -53,6 +53,7 @@ const ROOM_CONFIGS = [
         focusable: true,
         label: "Outdoor room with two streams",
         sceneLabel: "Grassy outdoor clearing with two water streams, four slatted wooden docks on round legs, and a stone back wall with a wooden door",
+        hud: "Construct and manipulate a raft to transport a fragile artifact across 2 river crossings.\nRed: W A S D | Blue: Arrow keys",
     },
 ];
 
@@ -118,6 +119,12 @@ class GameLoop {
         this.physicsEngine = null;
         this.eventQueue = null;
         this.componentMap = new Map();
+
+        // Interaction prompt elements and cached active states
+        this.p1InteractEl = document.getElementById("player1-interact");
+        this.p2InteractEl = document.getElementById("player2-interact");
+        this.p1InteractActive = false;
+        this.p2InteractActive = false;
 
         // Movement inputs
         this.movement1 = { forward: 0, right: 0 };
@@ -201,6 +208,21 @@ class GameLoop {
         if (errorEl) {
             errorEl.hidden = true;
             errorEl.textContent = "";
+        }
+    }
+
+    // Updates each player's interact badge whenever their inRange list becomes non-empty or empty
+    #syncInteractPrompts() {
+        const p1Active = Boolean(this.player1?.getInRange().length);
+        if (p1Active !== this.p1InteractActive) {
+            this.p1InteractActive = p1Active;
+            this.p1InteractEl?.classList.toggle("is-active", p1Active);
+        }
+
+        const p2Active = Boolean(this.player2?.getInRange().length);
+        if (p2Active !== this.p2InteractActive) {
+            this.p2InteractActive = p2Active;
+            this.p2InteractEl?.classList.toggle("is-active", p2Active);
         }
     }
 
@@ -403,6 +425,7 @@ class GameLoop {
         if (this.player2) this.componentMap.set(this.player2.name, this.player2);
 
         this.#syncRoomUI(resolvedConfig);
+        this.#syncInteractPrompts();
     }
 
     #getRoomTimeLimit() {
@@ -466,6 +489,8 @@ class GameLoop {
         if (result?.switchRoom) {
             this.switchRoom(result.switchRoom);
         }
+
+        this.#syncInteractPrompts();
 
         this.renderer.render(this.scene, this.camera);
     }
