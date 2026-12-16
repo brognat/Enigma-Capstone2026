@@ -344,7 +344,61 @@ class ClimateChamber extends BaseRoom {
     return mesh;
   }
 
-  // Builds five spaced material piles with solid bases and non-overlapping walkable interaction sensors
+  // Builds a small timber-mounted nameplate behind each material pile facing the camera
+  #createMaterialSign(label, x) {
+    const canvas = document.createElement("canvas");
+    canvas.width = 512;
+    canvas.height = 144;
+    const context = canvas.getContext("2d");
+    if (!context) {
+      throw new Error("Unable to create a material sign texture.");
+    }
+
+    context.fillStyle = "#182321";
+    context.fillRect(0, 0, canvas.width, canvas.height);
+    context.strokeStyle = "#c4ab7b";
+    context.lineWidth = 10;
+    context.strokeRect(8, 8, canvas.width - 16, canvas.height - 16);
+
+    context.font = "bold 52px sans-serif";
+    context.fillStyle = "#f4f1ea";
+    context.textAlign = "center";
+    context.textBaseline = "middle";
+    context.fillText(label, canvas.width / 2, canvas.height / 2 + 2);
+
+    const texture = new THREE.CanvasTexture(canvas);
+    texture.colorSpace = THREE.SRGBColorSpace;
+
+    const signGroup = new THREE.Group();
+    signGroup.name = `${label.toLowerCase().replace(/\s+/g, "-")}-sign`;
+    signGroup.position.set(x, 0, PILE_Z - 0.56);
+
+    const post = new THREE.Mesh(new THREE.BoxGeometry(0.08, 1.08, 0.08), timber);
+    post.position.y = 0.54;
+    post.castShadow = true;
+    signGroup.add(post);
+
+    const board = new THREE.Group();
+    board.position.set(0, 1.12, 0.03);
+    board.rotation.x = -0.45;
+
+    const backing = new THREE.Mesh(new THREE.BoxGeometry(1.78, 0.5, 0.05), timber);
+    backing.castShadow = true;
+    board.add(backing);
+
+    const face = new THREE.Mesh(
+      new THREE.PlaneGeometry(1.7, 0.44),
+      new THREE.MeshBasicMaterial({ map: texture, toneMapped: false }),
+    );
+    face.position.z = 0.028;
+    board.add(face);
+
+    signGroup.add(board);
+    this.scene.add(signGroup);
+    return signGroup;
+  }
+
+  // Builds five spaced material piles with labels, solid bases, and non-overlapping walkable interaction sensors
   #buildMaterialPiles() {
     const reflectionCanvas = document.createElement("canvas");
     reflectionCanvas.width = 128;
@@ -481,15 +535,16 @@ class ClimateChamber extends BaseRoom {
     }
 
     const pileEntries = [
-      { material: "aluminum", object: panels, x: aluminumX, colliderW: 1.85, colliderH: 0.6 },
-      { material: "plastic", object: tarps, x: tarpX, colliderW: 1.75, colliderH: 0.8 },
-      { material: "cloth", object: shadeCloth, x: clothX, colliderW: 1.75, colliderH: 0.5 },
-      { material: "cardboard", object: cardboardPile, x: cardboardX, colliderW: 1.75, colliderH: 0.55 },
-      { material: "bars", object: barsPile, x: barsX, colliderW: 1.75, colliderH: 0.35 },
+      { material: "aluminum", label: "ALUMINUM", object: panels, x: aluminumX, colliderW: 1.85, colliderH: 0.6 },
+      { material: "plastic", label: "TARP", object: tarps, x: tarpX, colliderW: 1.75, colliderH: 0.8 },
+      { material: "cloth", label: "CLOTH", object: shadeCloth, x: clothX, colliderW: 1.75, colliderH: 0.5 },
+      { material: "cardboard", label: "CARDBOARD", object: cardboardPile, x: cardboardX, colliderW: 1.75, colliderH: 0.55 },
+      { material: "bars", label: "METAL BARS", object: barsPile, x: barsX, colliderW: 1.75, colliderH: 0.35 },
     ];
 
-    // Attach tight solid colliders and wide-spaced walkable sensor zones so adjacent piles never overlap
+    // Attach signs, tight solid colliders, and wide-spaced walkable sensor zones so adjacent piles never overlap
     this.materialPiles = pileEntries.map((entry) => {
+      const sign = this.#createMaterialSign(entry.label, entry.x);
       this.addStaticBoxCollider(
         entry.colliderW,
         entry.colliderH,
@@ -506,7 +561,7 @@ class ClimateChamber extends BaseRoom {
         `material-${entry.material}-sensor`,
       );
       this.registerInteractable(sensor, `material-${entry.material}`, true);
-      return { ...entry, sensor };
+      return { ...entry, sign, sensor };
     });
   }
 
