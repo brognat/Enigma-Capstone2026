@@ -417,6 +417,7 @@ class GameLoop {
             logger.setCurrentRoom(resolvedConfig.slug);
             logger.logAction("enter_room", "player1", resolvedConfig.slug);
         }
+        }
         this.scene = room.getScene();
         this.camera = room.getCamera();
 
