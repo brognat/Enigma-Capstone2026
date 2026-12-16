@@ -72,10 +72,6 @@
 
 	/* Dimmed text while out of range: */
 	color: rgba(244, 234, 215, 0.32);
-
-	/* To test empty/blank boxes when idle instead of dimmed text, comment out the
-	   color line above and uncomment the line below: */
-	/* color: transparent; */
 }
 
 .interact-prompt kbd {
