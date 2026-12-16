@@ -15,6 +15,10 @@ const EXIT_DOOR_Z = -11;
 const EXIT_DOOR_W = 3;
 const EXIT_DOOR_H = 3.65;
 const EXIT_GUIDE_DEPTH = 5;
+const STATION_IDS = new Set(["water-tube", "tuning-string"]);
+const WATER_CHANGE_SPEED = 0.18;
+const TUNER_CHANGE_SPEED = 0.18;
+const VALVE_SPIN_SPEED = 4.5;
 const GLASS_FREQUENCY = 600;
 const MIN_FREQUENCY = 300;
 const MAX_FREQUENCY = 900;
@@ -38,7 +42,10 @@ class ResonanceLab extends BaseRoom {
         this.waterLevel = 0.5;
         this.tunerPosition = 0.5;
         this.playing = false;
-        this.tunerOperator = null;
+        this.lockedStations = {
+            player1: null,
+            player2: null,
+        };
         this.glassStrain = 0;
         this.glassBroken = false;
         this.doorOpen = false;
@@ -454,6 +461,74 @@ class ResonanceLab extends BaseRoom {
         this.initInteractables();
     }
 
+    // Toggles player lock-in on the water tube or tuning string when pressing their interact key
+    interact(playerName, actionType) {
+        const isValidAction =
+            (playerName === "player1" && actionType === 0) ||
+            (playerName === "player2" && actionType === 1);
+        if (!isValidAction) return null;
+
+        // Release the player from their active station if they press interact again
+        if (this.lockedStations[playerName]) {
+            this.lockedStations[playerName] = null;
+            return null;
+        }
+
+        const player = playerName === "player1" ? this.player1 : this.player2;
+        const otherPlayer = playerName === "player1" ? "player2" : "player1";
+        const station = player?.getInRange().find((name) => STATION_IDS.has(name));
+        if (!station) return null;
+
+        // Prevent both players from locking into the same station simultaneously
+        if (this.lockedStations[otherPlayer] === station) return null;
+
+        this.lockedStations[playerName] = station;
+        return null;
+    }
+
+    // Freezes movement for any player locked into a station while allowing unlocked players to walk
+    movePlayers(deltaTime, movements) {
+        super.movePlayers(deltaTime, {
+            movement1: this.lockedStations.player1 ? { forward: 0, right: 0 } : movements.movement1,
+            movement2: this.lockedStations.player2 ? { forward: 0, right: 0 } : movements.movement2,
+        });
+    }
+
+    // Routes directional inputs from locked-in players to adjust water amplitude or string frequency
+    #updateStationControls(deltaTime, inputs) {
+        if (!inputs) return;
+
+        const playerInputs = {
+            player1: inputs.movement1,
+            player2: inputs.movement2,
+        };
+
+        for (const [playerName, station] of Object.entries(this.lockedStations)) {
+            const movement = playerInputs[playerName];
+            if (!station || !movement) continue;
+
+            if (station === "water-tube" && movement.forward !== 0) {
+                this.waterLevel = THREE.MathUtils.clamp(
+                    this.waterLevel + movement.forward * WATER_CHANGE_SPEED * deltaTime,
+                    0,
+                    1,
+                );
+                const [fillValve, drainValve] = this.objects.valves ?? [];
+                if (movement.forward > 0 && fillValve) {
+                    fillValve.rotation.z -= VALVE_SPIN_SPEED * deltaTime;
+                } else if (movement.forward < 0 && drainValve) {
+                    drainValve.rotation.z += VALVE_SPIN_SPEED * deltaTime;
+                }
+            } else if (station === "tuning-string" && movement.right !== 0) {
+                this.tunerPosition = THREE.MathUtils.clamp(
+                    this.tunerPosition + movement.right * TUNER_CHANGE_SPEED * deltaTime,
+                    0,
+                    1,
+                );
+            }
+        }
+    }
+
     get frequency() {
         return 5 * Math.round(
             (MIN_FREQUENCY + this.tunerPosition * (MAX_FREQUENCY - MIN_FREQUENCY)) / 5,
@@ -513,8 +588,9 @@ class ResonanceLab extends BaseRoom {
         }
     }
 
-    // Updates glass strain, readouts, object animations, and wall analyzer waveforms each frame
+    // Updates station controls, glass strain, readouts, object animations, and wall analyzer waveforms each frame
     animate(time, deltaTime, inputs) {
+        this.#updateStationControls(deltaTime, inputs);
         this.#updateGlass(time, deltaTime);
         this.#updateReadouts();
 
