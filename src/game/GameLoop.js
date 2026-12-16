@@ -275,7 +275,7 @@ class GameLoop {
                 await new Promise((resolve) => setTimeout(resolve, 0));
                 if (this.roomMap.has(config.slug)) continue;
 
-                const room = new config.RoomClass(width, height);
+                const room = new config.RoomClass(width, height, this.time);
                 this.rooms.push(room);
                 this.roomMap.set(config.slug, { room, config });
             }

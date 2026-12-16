@@ -45,14 +45,16 @@ const v = (x, y, z) => new THREE.Vector3(x, y, z);
 
 
 class ResonanceLab extends BaseRoom {
-    constructor(canvasWidth, canvasHeight) {
+    constructor(canvasWidth, canvasHeight, timeLimitMinutes = -1) {
         super(canvasWidth, canvasHeight);
         this.speakerBodyMaterial = null;
         this.speakerConeMaterial = null;
         this.waterLevel = 0.5;
         this.tunerPosition = 0.5;
+        this.currentTime = 0;
+        this.roomStartTime = null;
         this.playing = false;
-        this.playRemainingSec = 0;
+        this.playEndTime = 0;
         this.lockedStations = {
             player1: null,
             player2: null,
@@ -65,9 +67,22 @@ class ResonanceLab extends BaseRoom {
         this.glassBroken = false;
         this.doorOpen = false;
         this.completed = false;
+        this.timedOut = false;
+        this.setTimeLimit(timeLimitMinutes);
         this.waveDisplays = [];
         this.exitDoor = null;
         this.build();
+    }
+
+    // Configures the room time limit from a setup value in minutes (-1 disables the timer)
+    setTimeLimit(minutes) {
+        this.roomTimeLimitMinutes = minutes;
+        this.roomStartTime = null;
+        if (minutes === -1 || minutes == null || !Number.isFinite(minutes)) {
+            this.roomTimeLimitSec = Infinity;
+        } else {
+            this.roomTimeLimitSec = Math.max(0, minutes * 60);
+        }
     }
 
     // Constructs the room architecture, lab objects, interactable hitboxes, and players
@@ -190,7 +205,7 @@ class ResonanceLab extends BaseRoom {
             panel: this.objects.exit,
             backing: doorBacking,
             open: false,
-            openRemainingSec: 0,
+            closeAtTime: 0,
             used: false,
             interactions: {
                 player1: null,
@@ -574,18 +589,16 @@ class ResonanceLab extends BaseRoom {
             logger.logAction(`${padKey}_interact`, playerName);
             if (this.playing) return null;
 
-            const now = performance.now();
-            this.padInteractions[playerName] = { pad, time: now };
+            this.padInteractions[playerName] = { pad, time: this.currentTime };
 
             const p1Press = this.padInteractions.player1;
             const p2Press = this.padInteractions.player2;
-            const windowMs = PLAY_COOP_WINDOW_SEC * 1000;
 
             if (
                 p1Press &&
                 p2Press &&
                 p1Press.pad !== p2Press.pad &&
-                Math.abs(p1Press.time - p2Press.time) <= windowMs &&
+                Math.abs(p1Press.time - p2Press.time) <= PLAY_COOP_WINDOW_SEC &&
                 this.player1?.getInRange().includes(p1Press.pad) &&
                 this.player2?.getInRange().includes(p2Press.pad)
             ) {
@@ -594,7 +607,7 @@ class ResonanceLab extends BaseRoom {
                 this.#releaseStationLock("player1");
                 this.#releaseStationLock("player2");
                 this.playing = true;
-                this.playRemainingSec = PLAY_PULSE_DURATION_SEC;
+                this.playEndTime = this.currentTime + PLAY_PULSE_DURATION_SEC;
                 logger.logAction(`play_button_activated_${this.frequency}_hz_${this.soundPressureLevel.toFixed(1)}_db`, playerName);
             }
             return null;
@@ -609,17 +622,15 @@ class ResonanceLab extends BaseRoom {
                 return null;
             }
 
-            const now = performance.now();
-            this.exitDoor.interactions[playerName] = now;
+            this.exitDoor.interactions[playerName] = this.currentTime;
 
             const { player1: p1Time, player2: p2Time } = this.exitDoor.interactions;
-            const doorWindowMs = DOOR_COOP_WINDOW_SEC * 1000;
 
             // Unlock and open the door for DOOR_OPEN_DURATION_SEC once both players interact within the co-op window
             if (
                 p1Time !== null &&
                 p2Time !== null &&
-                Math.abs(p1Time - p2Time) <= doorWindowMs &&
+                Math.abs(p1Time - p2Time) <= DOOR_COOP_WINDOW_SEC &&
                 this.player1?.getInRange().includes("door-exit") &&
                 this.player2?.getInRange().includes("door-exit")
             ) {
@@ -628,7 +639,7 @@ class ResonanceLab extends BaseRoom {
 
                 this.exitDoor.open = true;
                 this.doorOpen = true;
-                this.exitDoor.openRemainingSec = DOOR_OPEN_DURATION_SEC;
+                this.exitDoor.closeAtTime = this.currentTime + DOOR_OPEN_DURATION_SEC;
                 // Disable the solid backing collider so players can walk through the doorway while open
                 this.exitDoor.backing?.userData?.collider?.setEnabled(false);
 
@@ -640,7 +651,7 @@ class ResonanceLab extends BaseRoom {
     }
 
     // Swings the open exit door, completes the room when both players pass, or nudges a lone player back on timeout
-    #doorIsOpen(door, deltaTime) {
+    #doorIsOpen(door, elapsedTime, deltaTime) {
         // Swing the door panel open to 90 degrees
         door.panel.rotation.y = Math.min(
             Math.PI / 2,
@@ -658,7 +669,7 @@ class ResonanceLab extends BaseRoom {
             // Seal the door behind the players
             door.open = false;
             this.doorOpen = false;
-            door.openRemainingSec = 0;
+            door.closeAtTime = 0;
             door.panel.rotation.y = 0;
             door.backing?.userData?.collider?.setEnabled(true);
 
@@ -672,12 +683,11 @@ class ResonanceLab extends BaseRoom {
             return { switchRoom: "maze" };
         }
 
-        // Count down the open window, close the door and restore collision if time expires
-        door.openRemainingSec -= deltaTime;
-        if (door.openRemainingSec <= 0) {
+        // Close the door and restore collision once the open window expires
+        if (elapsedTime >= door.closeAtTime) {
             door.open = false;
             this.doorOpen = false;
-            door.openRemainingSec = 0;
+            door.closeAtTime = 0;
             door.backing?.userData?.collider?.setEnabled(true);
 
             for (const player of [this.player1, this.player2]) {
@@ -744,16 +754,13 @@ class ResonanceLab extends BaseRoom {
         }
     }
 
-    // Counts down the timed playback pulse, animates pad buttons, and reports when a cycle ends
-    #updatePlayback(deltaTime) {
+    // Checks the timed playback pulse against the animate clock, animates pad buttons, and reports when a cycle ends
+    #updatePlayback(elapsedTime) {
         let cycleEnded = false;
-        if (this.playing) {
-            this.playRemainingSec -= deltaTime;
-            if (this.playRemainingSec <= 0) {
-                this.playing = false;
-                this.playRemainingSec = 0;
-                cycleEnded = true;
-            }
+        if (this.playing && elapsedTime >= this.playEndTime) {
+            this.playing = false;
+            this.playEndTime = 0;
+            cycleEnded = true;
         }
 
         const buttonOffsetY = this.playing ? -0.04 : 0;
@@ -762,6 +769,26 @@ class ResonanceLab extends BaseRoom {
         }
 
         return cycleEnded;
+    }
+
+    // Checks the room time limit against the animate clock and sends players back to the maze if time expires
+    #updateRoomTimer(elapsedTime) {
+        if (this.completed || this.timedOut || !Number.isFinite(this.roomTimeLimitSec)) {
+            return null;
+        }
+
+        if (elapsedTime - this.roomStartTime < this.roomTimeLimitSec) return null;
+
+        console.log(this.roomTimeLimitSec);
+        console.log(elapsedTime - this.roomStartTime);
+
+        this.timedOut = true;
+        this.playing = false;
+        this.playEndTime = 0;
+        this.lockedStations.player1 = null;
+        this.lockedStations.player2 = null;
+
+        return { switchRoom: "maze" };
     }
 
     // Computes the current string frequency in 1 Hz steps across the calibrated range
@@ -777,7 +804,7 @@ class ResonanceLab extends BaseRoom {
     }
 
     // Evaluates closeness to both target frequency and target decibels for glass pulsing, shimmer, and end-of-cycle fracture
-    #updateGlass(time, deltaTime, cycleEnded) {
+    #updateGlass(elapsedTime, deltaTime, cycleEnded) {
         if (this.glassBroken) return;
 
         // Measure how far current frequency and amplitude are from the glass's resonant sweet spot
@@ -817,7 +844,7 @@ class ResonanceLab extends BaseRoom {
         // Oscillate lighter and darker while vibrating so resonance is clearly visible from the front camera
         const material = this.glassPane.material;
         if (this.glassStrain > 0.01) {
-            const pulse = Math.sin(time * 18);
+            const pulse = Math.sin(elapsedTime * 18);
             const intensity = Math.min(this.glassStrain, 1);
             if (pulse >= 0) {
                 // Brighten tint and raise opacity on the positive half of the pulse wave
@@ -835,7 +862,7 @@ class ResonanceLab extends BaseRoom {
         }
 
         // Slow, exaggerated rendering keeps the subpixel, audio-rate vibration visible.
-        const shimmer = Math.sin(time * 40) * this.glassStrain * 0.03;
+        const shimmer = Math.sin(elapsedTime * 40) * this.glassStrain * 0.03;
         this.glassPane.position.x = shimmer;
         this.glassPane.position.z = BACK_Z - 0.12 + shimmer;
 
@@ -847,7 +874,6 @@ class ResonanceLab extends BaseRoom {
 
         this.glassBroken = true;
         logger.logAction(`glass_shattered_${this.frequency}_hz_${this.soundPressureLevel.toFixed(1)}_db`);
-        console.log("hello")
         this.glassPane.removeFromParent();
         for (const glint of this.objects.glints) glint.removeFromParent();
         this.glassShards = new THREE.Group();
@@ -885,16 +911,22 @@ class ResonanceLab extends BaseRoom {
         }
     }
 
-    // Updates station controls, playback pulse, glass strain, exit door, readouts, and analyzer displays each frame
-    animate(time, deltaTime, inputs) {
+    // Updates room timer, station controls, playback pulse, glass strain, exit door, readouts, and analyzer displays each frame
+    animate(elapsedTime, deltaTime, inputs) {
+        this.currentTime = elapsedTime;
+        if (this.roomStartTime === null) this.roomStartTime = elapsedTime;
+
+        const timeoutSwitch = this.#updateRoomTimer(elapsedTime);
+        if (timeoutSwitch) return timeoutSwitch;
+
         this.#updateStationControls(deltaTime, inputs);
-        const cycleEnded = this.#updatePlayback(deltaTime);
-        this.#updateGlass(time, deltaTime, cycleEnded);
+        const cycleEnded = this.#updatePlayback(elapsedTime);
+        this.#updateGlass(elapsedTime, deltaTime, cycleEnded);
         this.#updateReadouts();
 
         if (this.exitDoor) {
             if (this.exitDoor.open) {
-                const switchRoom = this.#doorIsOpen(this.exitDoor, deltaTime);
+                const switchRoom = this.#doorIsOpen(this.exitDoor, elapsedTime, deltaTime);
                 if (switchRoom) return switchRoom;
             } else if (this.exitDoor.panel.rotation.y > 0) {
                 // Smoothly swing a closed/timed-out door back to its shut position
@@ -910,7 +942,7 @@ class ResonanceLab extends BaseRoom {
         water.scale.y = waterHeight / 1.4;
         water.position.y = 0.25 + waterHeight / 2;
         tuner.position.x = -1.15 + this.tunerPosition * 2.3;
-        const vibration = this.playing ? Math.sin(time * (5 + this.tunerPosition * 7) * Math.PI * 2) *
+        const vibration = this.playing ? Math.sin(elapsedTime * (5 + this.tunerPosition * 7) * Math.PI * 2) *
             this.waterLevel * 0.065 : 0;
         this.speakerCone.position.y = 0.39 + vibration;
         this.speakerCap.position.y = 0.49 + vibration;
