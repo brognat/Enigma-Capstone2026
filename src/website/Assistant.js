@@ -1,14 +1,17 @@
 import { logger } from "./Logger.js";
-/** TODO on this file
- * 1) Remove and replace echo response (line: 199) for flask implementation
- * 2) Edit or remove REPLY_TIMEOUT_MS (line: 28), if needed. If removing remove all instances
- * replyTimeoutId
- */
+
+const AI_ROOM_NAMES = {
+  maze: "Maze",
+  climate: "Climate Chamber",
+  demolition: "Demolition Lab",
+  resonance: "Resonance Lab",
+  river: "River Crossing",
+};
 
 const AI_API_CONFIG = {
   BASE_URL: "/api",
   ENDPOINTS: {
-    chat: "/chat", // POST { session_id, mode, room, message } -> { reply }
+    chat: "/chat", // POST { message, room_name, prompt_time } -> { reply }
   },
 };
 
@@ -131,17 +134,7 @@ companions.forEach((companion) => {
     replyTimeoutId = null;
 
     if (replyText !== null) {
-      const responseTime = logger.getElapsedTime();
       appendMessage(companion, replyText, "assistant", selectedAiMode);
-
-      if (pendingMessage !== null && pendingPromptTime !== null) {
-        logger.logPrompt(
-          pendingMessage,
-          replyText,
-          pendingPromptTime,
-          responseTime,
-        );
-      }
 
       pendingMessage = null;
       pendingPromptTime = null;
@@ -197,11 +190,42 @@ companions.forEach((companion) => {
       });
     }, REPLY_TIMEOUT_MS);
 
-    // TODO: Remove and replace for flask implementation
-    // Local echo test implementation
-    setTimeout(() => {
-      finishTurn({ replyText: `[Local Echo] ${message}` });
-    }, 300);
+  try {
+    const sessionId = await logger.initSession();
+    if (sessionId === null) {
+      throw new Error("Could not start the session.");
+    }
+
+    const room_name = AI_ROOM_NAMES[logger.currentRoom];
+    if (!room_name) {
+      throw new Error(`Unknown active room: ${logger.currentRoom}`);
+    }
+
+    const response = await fetch(
+      `${AI_API_CONFIG.BASE_URL}${AI_API_CONFIG.ENDPOINTS.chat}`,
+      {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          message,
+          room_name,
+          prompt_time: pendingPromptTime,
+        }),
+      },
+    );
+
+    const result = await response.json().catch(() => ({}));
+    if (!response.ok || typeof result.reply !== "string") {
+      throw new Error(result.error || "The assistant request failed.");
+    }
+
+    finishTurn({ replyText: result.reply });
+  } catch (error) {
+    console.error("Unable to send chat message:", error);
+    finishTurn({
+      errorText: "I couldn't reach the A.I. assistant. Please try again.",
+    });
+  }
 
   });
 
