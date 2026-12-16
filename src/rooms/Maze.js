@@ -262,7 +262,7 @@ class Maze extends BaseRoom {
     }
 
     interact(playerName, actionType) {
-        // Player 1 uses 'e' (actionType 0); Player 2 uses '/' (actionType 1)
+        // Player 1 uses 'e' (actionType 0); Player 2 uses 'm' (actionType 1)
         const isValidAction =
             (playerName === "player1" && actionType === 0) ||
             (playerName === "player2" && actionType === 1);
