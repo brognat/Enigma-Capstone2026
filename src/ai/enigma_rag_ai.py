@@ -46,6 +46,41 @@ def chunk_text(text, chunk_size=500, overlap=50): #500 tokens per chunk with 50 
 model = SentenceTransformer('all-MiniLM-L6-v2')
 
 
+ROOM_BY_PREFIX = {
+    "maze": "Maze",
+    "rl": "Resonance Lab",
+    "demo": "Demolition Lab",
+    "cc": "Climate Chamber",
+    "rc": "River Crossing",
+}
+
+ROOM_ALIASES = {
+    "maze": "Maze",
+    "the maze": "Maze",
+    "resonance lab": "Resonance Lab",
+    "the resonance lab": "Resonance Lab",
+    "demolition lab": "Demolition Lab",
+    "the demolition lab": "Demolition Lab",
+    "climate chamber": "Climate Chamber",
+    "the climate chamber": "Climate Chamber",
+    "river crossing": "River Crossing",
+    "the river crossing": "River Crossing",
+}
+
+
+def room_for_filename(filename):
+    prefix = filename.split("_", 1)[0].casefold()
+    if prefix not in ROOM_BY_PREFIX:
+        raise ValueError(f"Can't identify room for document {filename!r}")
+    return ROOM_BY_PREFIX[prefix]
+
+
+def canonical_room_name(room_name):
+    key = room_name.strip().casefold()
+    if key not in ROOM_ALIASES:
+        raise ValueError(f"Unknown room name: {room_name!r}")
+    return ROOM_ALIASES[key]
+
 def process_documents(folder_path): # Process all text documents in a folder, chunk them, and generate embeddings.
     docs = load_text_files(folder_path)
     all_chunks = []
@@ -55,8 +90,11 @@ def process_documents(folder_path): # Process all text documents in a folder, ch
         chunks = chunk_text(doc["text"])
         for i, chunk in enumerate(chunks):
             all_chunks.append(chunk)
-            metadata.append({"source": doc["filename"], "chunk_index": i})
-
+            metadata.append({
+                "source": doc["filename"],
+                "chunk_index": i,
+                "room": room_for_filename(doc["filename"]),
+            })
     embeddings = model.encode(all_chunks) # Generate embeddings for all chunks using the SentenceTransformer model
     return all_chunks, embeddings, metadata
 
@@ -84,14 +122,14 @@ def store_in_chromadb(all_chunks, embeddings, metadata, persist_path="chroma_sto
     return collection
 
 
-def retrieve_chunks(collection, query, top_k=3):
-    # Embed the query using the same model used for the documents
+def retrieve_chunks(collection, query, room_name, top_k=3):
     query_embedding = model.encode([query]).tolist()
+    room = canonical_room_name(room_name)
 
-    # Ask ChromaDB for the top_k most similar chunks
     results = collection.query(
         query_embeddings=query_embedding,
         n_results=top_k,
+        where={"room": room},
     )
 
     # results["documents"][0] is the list of matched chunk texts
@@ -236,10 +274,29 @@ def start_session(session_id, mode):
         "mode": mode,
         "rules": get_system_rules(mode) if mode != "none" else None,
         "history": [],
+        "room_name": None,
     }
 
+def set_active_room(session_id, room_name):
+    """Clear chat context only when the player enters a different room."""
+    session = SESSIONS.get(session_id)
+    if session is None:
+        raise ValueError(f"Unknown session {session_id!r}. Start it first.")
 
-def handle_message(client, collection, session_id, message):
+    if not isinstance(room_name, str) or not room_name.strip():
+        raise ValueError("room_name must be a non-empty string")
+
+    room_name = room_name.strip()
+
+    if session["room_name"] == room_name:
+        return False
+
+    session["history"].clear()
+    session["room_name"] = room_name
+    return True
+
+
+def handle_message(client, collection, session_id, message, room_name):
     #only session id and text come through from the website
     sessions = SESSIONS.get(session_id)
     if not sessions:
@@ -248,61 +305,74 @@ def handle_message(client, collection, session_id, message):
     if sessions["mode"] == "none":
         return "No mode selected. Please start a session with a valid mode."
     
+    set_active_room(session_id, room_name)
+    
     history = sessions["history"]
 
     # Search with the previous question too, so follow-ups like "why not?" still retrieve well  
     last_question = history[-2]["content"] if len(history) >= 2 else ""
     search_text = f"{last_question} {message}".strip()
 
-    chunks = retrieve_chunks(collection, search_text)
+    chunks = retrieve_chunks(collection, search_text, room_name)
+    if not chunks:
+        return FALLBACK_LINE    
     answer = generate_answer(client, message, chunks, sessions["rules"], history)
 
     return answer
 
 
+def initialize_ai():
+    api_key = os.environ.get("api_key")
+    if not api_key:
+        raise RuntimeError("Missing api_key in the environment or .env file.")
+
+    os.makedirs(DOCS_DIR, exist_ok=True)
+    chunks, embeddings, metadata = process_documents(DOCS_DIR)
+
+    if not chunks:
+        raise RuntimeError("No text found in documents_enigma.")
+
+    client = OpenAI(
+        base_url="https://api.groq.com/openai/v1",
+        api_key=api_key,
+    )
+    collection = store_in_chromadb(
+        chunks,
+        embeddings,
+        metadata,
+        persist_path=CHROMA_DIR,
+    )
+    return client, collection
 
 
 if __name__ == "__main__":
+    TEST_MODE = "socratic"  # Change to "full" or "none" to test another mode
+    TEST_ROOM = "Resonance Lab"  # Change to test another room
 
-    TEST_MODE = "socratic"  # Change to "full" for direct answers, or "none" for no mode
-
-    groq_key = os.environ.get("api_key")
-
-
-    client = OpenAI(
-            base_url="https://api.groq.com/openai/v1",
-            api_key=groq_key,
-    )
-
-    # 2. Build the knowledge base
-    os.makedirs(DOCS_DIR, exist_ok=True) # Ensure the documents folder exists
-    all_chunks, embeddings, metadata = process_documents(DOCS_DIR)
-
-    if not all_chunks:
-        print("No text found. Add .txt files to the documents_enigma folder and re-run.")
-        exit()
-
-    collection = store_in_chromadb(all_chunks, embeddings, metadata)
+    client, collection = initialize_ai()
     print(f"Stored {collection.count()} chunks in ChromaDB.")
 
     start_session("local-test", TEST_MODE)
     print(f"Session started in {TEST_MODE} mode.\n")
 
-    # 3. Ask for the question
     while True:
         query = input("Question: ").strip()
         if not query:
             break
+
         try:
-            answer = handle_message(client, collection, "local-test", query)
+            answer = handle_message(
+                client,
+                collection,
+                "local-test",
+                query,
+                TEST_ROOM,
+            )
             print(f"\nAnswer: {answer}")
         except Exception as e:
             traceback.print_exc()
             print(f"Error calling the Groq API: {e}")
-            if getattr(e, "response", None) is not None:
-                print(e.response.text)  # type: ignore
-            continue
-    
-
-
-    
+            response = getattr(e, "response", None)
+            response_text = getattr(response, "text", None)
+            if response_text:
+                print(response_text)

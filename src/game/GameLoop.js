@@ -410,8 +410,11 @@ class GameLoop {
         this.activeConfig = resolvedConfig;
         // Record room entry and update active room context for both puzzle rooms and maze returns
         if (resolvedConfig?.slug) {
-            logger.setCurrentRoom(resolvedConfig.slug);
+        logger.setCurrentRoom(resolvedConfig.slug);
+
+        if (resolvedConfig.slug !== "maze") {
             logger.logAction("player1", "enter_room", resolvedConfig.slug);
+        }
         }
         this.scene = room.getScene();
         this.camera = room.getCamera();
