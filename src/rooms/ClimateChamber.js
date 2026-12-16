@@ -13,6 +13,11 @@ const WALL_H = 5;
 const BACK_Z = -ROOM_D / 2;
 const TILE_W = 2.5;
 const INITIAL_TEMP_F = 32;
+const SAFE_MIN_TEMP_F = 30;
+const SAFE_MAX_TEMP_F = 36;
+const SIM_DURATION_SEC = 6.0;
+const SIM_TOTAL_MINUTES = 60;
+const SIMULATOR_COOP_WINDOW_SEC = 2.0;
 const SHELTER_X = 0;
 const SHELTER_Z = -1;
 const SHELTER_W = 3.6;
@@ -24,7 +29,10 @@ const PILE_Z = 3.4;
 const PILE_SPACING = 4.2;
 const DISPLAY_X = -7.2;
 const EXIT_GUIDE_DEPTH = 4;
+
 const WALL_MATERIALS = new Set(["aluminum", "plastic", "cloth", "cardboard"]);
+const INSULATING_MATERIALS = new Set(["cloth", "cardboard"]);
+const PROTECTIVE_ROOF_MATERIALS = new Set(["aluminum", "cloth", "cardboard"]);
 
 const v = (x, y, z) => new THREE.Vector3(x, y, z);
 const mat = (color, extra = {}) => new THREE.MeshStandardMaterial({ color, roughness: 0.9, ...extra });
@@ -44,12 +52,14 @@ const weave = mat(0x8e7953, { roughness: 1 });
 const seam = mat(0x7d5834, { roughness: 0.95 });
 
 class ClimateChamber extends BaseRoom {
-  // Initializes room state, shelter layer slots, held player materials, and builds the 3D scene
+  // Initializes room state, shelter layer slots, simulator state, and builds the 3D scene
   constructor(canvasWidth, canvasHeight, timeLimitMinutes = -1) {
     super(canvasWidth, canvasHeight);
     this.roomTimeLimitMinutes = timeLimitMinutes;
+    this.elapsedTime = 0;
     this.victorTemperature = INITIAL_TEMP_F;
     this.ambientTemperature = INITIAL_TEMP_F;
+    this.puzzleSolved = false;
     this.shelterState = {
       outerWall: null,
       innerWall: null,
@@ -63,6 +73,17 @@ class ClimateChamber extends BaseRoom {
     this.carriedMeshes = {
       player1: null,
       player2: null,
+    };
+    this.simulatorState = {
+      running: false,
+      status: "idle",
+      statusMessage: "",
+      simMinutes: 0,
+      profile: null,
+      interactions: {
+        player1: null,
+        player2: null,
+      },
     };
     this.exitDoor = null;
     this.build();
@@ -299,8 +320,8 @@ class ClimateChamber extends BaseRoom {
 
   // Tints Victor's head light and skin emissive color for cold (<30°F), safe (30-36°F), or hot (>36°F) states
   #updateVictorHeadLight(temperature, shelterCorrect) {
-    const cold = THREE.MathUtils.clamp((30 - temperature) / 3, 0, 1);
-    const hot = THREE.MathUtils.clamp((temperature - 36) / 6, 0, 1);
+    const cold = THREE.MathUtils.clamp((SAFE_MIN_TEMP_F - temperature) / 3, 0, 1);
+    const hot = THREE.MathUtils.clamp((temperature - SAFE_MAX_TEMP_F) / 6, 0, 1);
     const strength = shelterCorrect ? 1 : Math.max(cold, hot);
     this.victorHeadLight.color.set(shelterCorrect ? 0x32d85a : cold > 0 ? 0x287dff : 0xff3018);
     this.victorHeadLight.intensity = strength * 1.2;
@@ -521,12 +542,12 @@ class ClimateChamber extends BaseRoom {
     frontSill.receiveShadow = true;
     group.add(frontSill);
 
-    // Solid full-height panels (used when vents are NOT installed)
+    // Solid full-height panels (used when vents are not installed)
     addPanel(solidPanels, thickness, topHeight, sideD, -halfW - offset, topHeight / 2, 0);
     addPanel(solidPanels, thickness, topHeight, sideD, halfW + offset, topHeight / 2, 0);
     addPanel(solidPanels, sideW, topHeight, thickness, 0, topHeight / 2, -halfD - offset);
 
-    // Split panels with a clean vent gap from VENT_GAP_BOTTOM to VENT_GAP_TOP (used when vents ARE installed)
+    // Split panels with a clean vent gap from VENT_GAP_BOTTOM to VENT_GAP_TOP (used when vents are installed)
     const lowerH = VENT_GAP_BOTTOM;
     const upperH = Math.max(0.08, topHeight - VENT_GAP_TOP);
     const upperY = VENT_GAP_TOP + upperH / 2;
@@ -708,6 +729,13 @@ class ClimateChamber extends BaseRoom {
 
   // Shows each player's red/blue ghost only for the primary in-range target (inRange[0])
   #updatePlacementPreviews(elapsedTime) {
+    if (this.simulatorState.running) {
+      for (const ghost of Object.values(this.placementPreviews)) {
+        ghost.visible = false;
+      }
+      return;
+    }
+
     const p1PrimaryZone = this.player1?.getInRange()?.[0] ?? null;
     const p2PrimaryZone = this.player2?.getInRange()?.[0] ?? null;
     const p1Held = this.heldMaterials.player1;
@@ -818,6 +846,18 @@ class ClimateChamber extends BaseRoom {
     }
   }
 
+  // Resets previous simulator run status when players modify shelter layers
+  #resetSimulationReadout() {
+    if (this.simulatorState.status === "idle") return;
+    this.simulatorState.status = "idle";
+    this.simulatorState.statusMessage = "";
+    this.simulatorState.simMinutes = 0;
+    this.victorTemperature = INITIAL_TEMP_F;
+    this.ambientTemperature = INITIAL_TEMP_F;
+    this.#updateVictorHeadLight(this.victorTemperature, this.puzzleSolved);
+    this.#updateTemperatureDisplay();
+  }
+
   // Installs a held material into a role-assigned shelter slot or picks an existing layer back up into empty hands
   #handleShelterInteract(playerName, zoneName) {
     const held = this.heldMaterials[playerName];
@@ -831,14 +871,15 @@ class ClimateChamber extends BaseRoom {
         this.shelterState[slot] = held;
         this.#setHeldMaterial(playerName, null);
         this.#syncShelterVisuals();
+        this.#resetSimulationReadout();
       } else if (!held && current) {
         this.shelterState[slot] = null;
-        // Clear vents if neither outer nor inner wall remains to hold them
         if (!this.shelterState.outerWall && !this.shelterState.innerWall) {
           this.shelterState.vents = false;
         }
         this.#setHeldMaterial(playerName, current);
         this.#syncShelterVisuals();
+        this.#resetSimulationReadout();
       }
       return;
     }
@@ -850,6 +891,7 @@ class ClimateChamber extends BaseRoom {
         this.shelterState.innerWall = held;
         this.#setHeldMaterial(playerName, null);
         this.#syncShelterVisuals();
+        this.#resetSimulationReadout();
       } else if (!held && current) {
         this.shelterState.innerWall = null;
         if (!this.shelterState.outerWall && !this.shelterState.innerWall) {
@@ -857,6 +899,7 @@ class ClimateChamber extends BaseRoom {
         }
         this.#setHeldMaterial(playerName, current);
         this.#syncShelterVisuals();
+        this.#resetSimulationReadout();
       }
       return;
     }
@@ -867,33 +910,173 @@ class ClimateChamber extends BaseRoom {
         this.shelterState.vents = true;
         this.#setHeldMaterial(playerName, null);
         this.#syncShelterVisuals();
+        this.#resetSimulationReadout();
       } else if (!held && this.shelterState.vents) {
         this.shelterState.vents = false;
         this.#setHeldMaterial(playerName, "bars");
         this.#syncShelterVisuals();
+        this.#resetSimulationReadout();
       }
     }
   }
 
-  // Builds the back-wall canvas monitor displaying Victor's temperature and ambient greenhouse air temperature
+  // Classifies the current shelter build into one of the four thermal outcomes
+  #evaluateShelterProfile() {
+    const { outerWall, innerWall, roof, vents } = this.shelterState;
+    const hasReflectiveOuter = outerWall === "aluminum";
+    const hasInsulatingInner = Boolean(innerWall && INSULATING_MATERIALS.has(innerWall));
+    const hasProtectiveRoof = Boolean(roof && PROTECTIVE_ROOF_MATERIALS.has(roof));
+    const hasTarp = outerWall === "plastic" || innerWall === "plastic" || roof === "plastic";
+
+    // Outcome 4: Optimal reflective outer + insulating inner + protective roof + barred vents (32-35°F all hour)
+    if (hasReflectiveOuter && hasInsulatingInner && hasProtectiveRoof && vents) {
+      return { outcome: "optimal" };
+    }
+
+    // Outcome 1: Sealed reflective box without airflow vents drops below 30°F (unsafe cooling)
+    if (hasReflectiveOuter && hasInsulatingInner && hasProtectiveRoof && !vents) {
+      return { outcome: "too-cold" };
+    }
+
+    // Outcome 3: Reflective outer wall with incomplete roof/inner insulation holds ~34°F initially then drifts >36°F
+    if (hasReflectiveOuter) {
+      return { outcome: "drifts-hot" };
+    }
+
+    // Outcome 2: Unreflective materials (e.g., Cardboard + Cloth, Black Tarp, or open frame) climb toward 49-54°F
+    return {
+      outcome: "too-hot",
+      peakTemp: hasTarp ? 54 : 49,
+    };
+  }
+
+  // Records co-op simulator console presses and starts the frozen 1-hour test when both interact within 2 seconds
+  #handleSimulatorInteract(playerName) {
+    if (this.simulatorState.running) return;
+
+    const now = this.elapsedTime;
+    const otherPlayer = playerName === "player1" ? "player2" : "player1";
+    this.simulatorState.interactions[playerName] = now;
+
+    const otherTime = this.simulatorState.interactions[otherPlayer];
+    if (otherTime !== null && now - otherTime <= SIMULATOR_COOP_WINDOW_SEC) {
+      this.#startSimulation();
+    }
+  }
+
+  // Initializes and begins the frozen 1-hour thermal simulation from 32°F at 00:00
+  #startSimulation() {
+    this.simulatorState.running = true;
+    this.simulatorState.status = "running";
+    this.simulatorState.simMinutes = 0;
+    this.simulatorState.profile = this.#evaluateShelterProfile();
+    this.simulatorState.statusMessage = "RUNNING";
+    this.simulatorState.interactions.player1 = null;
+    this.simulatorState.interactions.player2 = null;
+
+    this.victorTemperature = INITIAL_TEMP_F;
+    this.ambientTemperature = INITIAL_TEMP_F;
+    this.#updateVictorHeadLight(this.victorTemperature, false);
+    this.#updateTemperatureDisplay();
+  }
+
+  // Formats simulated minutes (0-60) as HH:MM (00:00 to 01:00)
+  #formatSimulatedClock(minutes) {
+    const clamped = Math.max(0, Math.min(SIM_TOTAL_MINUTES, Math.floor(minutes)));
+    const hrs = Math.floor(clamped / 60).toString().padStart(2, "0");
+    const mins = (clamped % 60).toString().padStart(2, "0");
+    return `${hrs}:${mins}`;
+  }
+
+  // Advances the 1-hour fast-forward thermal simulation, aborting immediately if Victor leaves 30-36°F
+  #stepSimulation(deltaTime) {
+    const sim = this.simulatorState;
+
+    // Expire unpartnered console trigger after SIMULATOR_COOP_WINDOW_SEC
+    if (!sim.running) {
+      for (const playerKey of ["player1", "player2"]) {
+        const pressedAt = sim.interactions[playerKey];
+        if (pressedAt !== null && this.elapsedTime - pressedAt > SIMULATOR_COOP_WINDOW_SEC) {
+          sim.interactions[playerKey] = null;
+        }
+      }
+      return;
+    }
+
+    const minuteRate = SIM_TOTAL_MINUTES / SIM_DURATION_SEC;
+    sim.simMinutes = Math.min(SIM_TOTAL_MINUTES, sim.simMinutes + deltaTime * minuteRate);
+    const t = sim.simMinutes / SIM_TOTAL_MINUTES;
+
+    // Ambient greenhouse temperature climbs steadily from 32°F to 68°F across the simulated hour
+    this.ambientTemperature = INITIAL_TEMP_F + 36 * t;
+
+    const profile = sim.profile;
+    if (profile.outcome === "optimal") {
+      this.victorTemperature = INITIAL_TEMP_F + 2.6 * Math.sin(t * Math.PI * 0.85) + 0.6 * t;
+    } else if (profile.outcome === "too-cold") {
+      this.victorTemperature = INITIAL_TEMP_F - 5.5 * Math.pow(t, 0.9);
+    } else if (profile.outcome === "drifts-hot") {
+      const initialWarmup = 2.2 * Math.sin(Math.min(t * 2.2, 1) * (Math.PI / 2));
+      this.victorTemperature = INITIAL_TEMP_F + initialWarmup + 6.8 * Math.pow(t, 1.7);
+    } else {
+      this.victorTemperature = INITIAL_TEMP_F + (profile.peakTemp - INITIAL_TEMP_F) * Math.pow(t, 0.85);
+    }
+
+    // Abort immediately if Victor crosses outside the 30-36°F safe band
+    if (this.victorTemperature < SAFE_MIN_TEMP_F) {
+      sim.running = false;
+      sim.status = "aborted-cold";
+      sim.statusMessage = "FAILED";
+      this.#updateVictorHeadLight(this.victorTemperature, false);
+      this.#updateTemperatureDisplay();
+      return;
+    }
+
+    if (this.victorTemperature > SAFE_MAX_TEMP_F) {
+      sim.running = false;
+      sim.status = "aborted-hot";
+      sim.statusMessage = "FAILED";
+      this.#updateVictorHeadLight(this.victorTemperature, false);
+      this.#updateTemperatureDisplay();
+      return;
+    }
+
+    // Full 1-hour test survived within 30-36°F
+    if (sim.simMinutes >= SIM_TOTAL_MINUTES) {
+      sim.running = false;
+      sim.status = "passed";
+      sim.statusMessage = "SUCCEEDED";
+      this.puzzleSolved = true;
+      this.#updateVictorHeadLight(this.victorTemperature, true);
+      this.#updateTemperatureDisplay();
+      return;
+    }
+
+    this.#updateVictorHeadLight(this.victorTemperature, false);
+    this.#updateTemperatureDisplay();
+  }
+
+  // Builds the back-wall canvas monitor displaying Victor's temperature, air temperature, simulated clock, and status
   #buildTemperatureDisplay() {
     const canvas = document.createElement("canvas");
-    canvas.width = 512;
-    canvas.height = 192;
+    canvas.width = 1000;
+    canvas.height = 500;
     const context = canvas.getContext("2d");
     if (!context) {
       throw new Error("Unable to create the temperature display.");
     }
-    context.font = "bold 64px sans-serif";
-    context.textAlign = "center";
-    context.textBaseline = "middle";
 
     const texture = new THREE.CanvasTexture(canvas);
     texture.colorSpace = THREE.SRGBColorSpace;
-    this.temperatureDisplay = { context, texture, reading: null, ambientReading: null };
-    this.#updateTemperatureDisplay(this.victorTemperature, this.ambientTemperature);
+    this.temperatureDisplay = {
+      context,
+      texture,
+      lastKey: null,
+    };
+    this.#updateTemperatureDisplay();
+
     const display = new THREE.Mesh(
-      new THREE.PlaneGeometry(3.4, 1.25),
+      new THREE.PlaneGeometry(5, 2.5),
       new THREE.MeshBasicMaterial({ map: texture, toneMapped: false }),
     );
     display.name = "temperature-display";
@@ -901,27 +1084,52 @@ class ClimateChamber extends BaseRoom {
     this.scene.add(display);
   }
 
-  // Redraws the back-wall temperature display whenever Victor's or the ambient air reading changes
-  #updateTemperatureDisplay(temperature, ambientTemperature) {
-    const reading = Math.round(temperature).toString();
-    const ambientReading = Math.round(ambientTemperature).toString();
-    if (reading === this.temperatureDisplay.reading &&
-      ambientReading === this.temperatureDisplay.ambientReading) {
-      return;
-    }
+  // Redraws the back-wall temperature display whenever readings, simulated time, or status change
+  #updateTemperatureDisplay() {
+    if (!this.temperatureDisplay) return;
+
+    const reading = Math.round(this.victorTemperature);
+    const ambientReading = Math.round(this.ambientTemperature);
+    const clock = this.#formatSimulatedClock(this.simulatorState.simMinutes);
+    const { status, statusMessage } = this.simulatorState;
+    const key = `${reading}|${ambientReading}|${clock}|${status}|${statusMessage}`;
+    if (key === this.temperatureDisplay.lastKey) return;
+
     const { context, texture } = this.temperatureDisplay;
     const { width, height } = context.canvas;
-    const isCold = Number(reading) < 30;
-    const isHot = Number(reading) > 36;
+    const isCold = reading < SAFE_MIN_TEMP_F || status === "aborted-cold";
+    const isHot = reading > SAFE_MAX_TEMP_F || status === "aborted-hot";
+    const isFailed = status === "aborted-cold" || status === "aborted-hot";
+
     context.fillStyle = "#182321";
     context.fillRect(0, 0, width, height);
+
+    context.textAlign = "center";
+    context.textBaseline = "middle";
+
+    // Row 1: Victor's core temperature
+    context.font = "bold 72px sans-serif";
     context.fillStyle = isCold ? "#55b8ff" : isHot ? "#ff5544" : "#55e67a";
-    context.fillText(`Victor ${reading}°F`, width / 2, height * 0.32);
+    context.fillText(`Victor ${reading}°F`, width / 2, height * 0.24);
+
+    // Row 2: Ambient air temperature and simulated 1-hour clock
+    context.font = "bold 64px sans-serif";
     context.fillStyle = "#ffffff";
-    context.fillText(`Air ${ambientReading}°F`, width / 2, height * 0.76);
+    context.fillText(`Air ${ambientReading}°F   |   ${clock} / 01:00 hr`, width / 2, height * 0.56);
+
+    // Row 3: Status banner (RUNNING, FAILED, or SUCCEEDED)
+    if (statusMessage) {
+      context.font = "bold 48px sans-serif";
+      context.fillStyle = isFailed
+        ? "#ff6b5b"
+        : status === "passed"
+          ? "#55e67a"
+          : "#ffd166";
+      context.fillText(statusMessage, width / 2, height * 0.84);
+    }
+
     texture.needsUpdate = true;
-    this.temperatureDisplay.reading = reading;
-    this.temperatureDisplay.ambientReading = ambientReading;
+    this.temperatureDisplay.lastKey = key;
   }
 
   // Creates a wide walkable sensor zone under the back-wall display for simultaneous 2-player simulation activation
@@ -1063,16 +1271,25 @@ class ClimateChamber extends BaseRoom {
     this.initInteractables();
   }
 
-  // Handles material pickup/return at piles and role-split shelter placement or empty-hand retrieval
+  // Handles material pickup, role-split shelter building, and co-op simulator console activation
   interact(playerName, actionType) {
+    if (this.simulatorState.running) return null;
+
     const isValidAction =
       (playerName === "player1" && actionType === 0) ||
       (playerName === "player2" && actionType === 1);
     if (!isValidAction) return null;
 
     const player = playerName === "player1" ? this.player1 : this.player2;
-    const primaryTarget = player?.getInRange()?.[0] ?? null;
+    const inRange = player?.getInRange() ?? [];
+    const primaryTarget = inRange[0] ?? null;
     if (!primaryTarget) return null;
+
+    // Trigger the back-wall 1-hour thermal simulator when standing in its sensor zone
+    if (inRange.includes("simulator-console")) {
+      this.#handleSimulatorInteract(playerName);
+      return null;
+    }
 
     // Pick up, swap, or return materials when interacting with the primary material pile in range
     if (primaryTarget.startsWith("material-")) {
@@ -1091,9 +1308,16 @@ class ClimateChamber extends BaseRoom {
     return null;
   }
 
-  // Updates per-frame placement ghost visibility and room animation state
+  // Updates player movement (frozen during simulation), placement previews, and fast-forward thermal test
   animate(elapsedTime, deltaTime, inputs) {
+    this.elapsedTime = elapsedTime;
+
+    if (!this.simulatorState.running && inputs?.movements) {
+      this.movePlayers(deltaTime, inputs.movements);
+    }
+
     this.#updatePlacementPreviews(elapsedTime);
+    this.#stepSimulation(deltaTime);
     return null;
   }
 }
