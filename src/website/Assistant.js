@@ -179,11 +179,7 @@ companions.forEach((companion) => {
     isWaitingForReply = true;
     input.disabled = true;
     sendButton.disabled = true;
-
-    if (logger.sessionId === null) {
-      await logger.initSession();
-    }
-
+    
     replyTimeoutId = setTimeout(() => {
       finishTurn({
         errorText: "I couldn't reach the A.I. assistant. Please try again.",
@@ -227,24 +223,6 @@ companions.forEach((companion) => {
     });
   }
 
-  });
-
-  // Flushes an in-flight prompt if the player leaves or finishes the room before a reply arrives
-  window.addEventListener("pagehide", () => {
-    if (
-      isWaitingForReply &&
-      pendingMessage !== null &&
-      pendingPromptTime !== null
-    ) {
-      logger.logPrompt(
-        pendingMessage,
-        "[No response - session ended]",
-        pendingPromptTime,
-        logger.getElapsedTime(),
-      );
-      pendingMessage = null;
-      pendingPromptTime = null;
-    }
   });
 
   companion.toggle.addEventListener("click", () => {
