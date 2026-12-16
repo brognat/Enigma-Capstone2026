@@ -2,17 +2,9 @@
 // TODO (Flask Integration): Update BASE_URL and ENDPOINTS to match the final
 // Flask server routes
 // ============================================================================
-const API_CONFIG = {
-    BASE_URL: "http://127.0.0.1:5000", // Placeholder Flask server URL
-    ENDPOINTS: {
-        startSession: "/session/start", // POST { user1_id, user2_id, ai_mode }
-        logAction: "/log/action",       // POST { session_id, user_id, action_name, room_name, game_clock_time }
-        logPrompt: "/log/prompt",       // POST { session_id, user_prompt, bot_response, prompt_time, response_time }
-        endSession: "/session/end",     // POST { session_id }
-    },
-};
-
+const API_BASE = "/api";
 const MODE_ALIASES = { collaborative: "socratic" };
+
 
 async function postJson(path, body = {}) {
   const response = await fetch(`${API_BASE}${path}`, {
