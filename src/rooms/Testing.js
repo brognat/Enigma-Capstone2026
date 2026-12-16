@@ -43,21 +43,9 @@ class Testing extends BaseRoom {
     }
 
     #setUpPlayers() {
-        const geometry = new THREE.CapsuleGeometry(0.3, 1, 8, 8);
-        const material = new THREE.MeshStandardMaterial({ color: 0x0000ff });
-
-        const mesh1 = new THREE.Mesh(geometry, material);
-        mesh1.castShadow = true;
-        mesh1.position.set(0, 0.8, 0);
-        this.scene.add(mesh1);
-
-        const mesh2 = new THREE.Mesh(geometry, material);
-        mesh2.castShadow = true;
-        mesh2.position.set(1, 0.8, 0);
-        this.scene.add(mesh2);
-
-        this.setPlayer1(new Player(mesh1, "player1"));
-        this.setPlayer2(new Player(mesh2, "player2"));
+        this.setPlayer1(Player.create("player1", 0xd93645, 0, 0));
+        this.setPlayer2(Player.create("player2", 0x287bd1, 1.2, 0));
+        this.scene.add(this.player1.mesh, this.player2.mesh);
     }
 
     #addProp(fixed, i) {

@@ -33,6 +33,7 @@ class PhysicsEngine {
         if (!scene || !scene.isScene) {
             throw new TypeError("The scene parameter must be a THREE.Scene.");
         }
+
         this.scene = scene;
         if (!this.physics) return;
 

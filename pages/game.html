@@ -21,7 +21,21 @@
           >
         </nav>
       </header>
+      <p
+        id="player1-interact"
+        class="interact-prompt interact-prompt--p1"
+        aria-live="polite"
+      >
+        Press <kbd>E</kbd> to interact
+      </p>
       <p id="hud" hidden></p>
+      <p
+        id="player2-interact"
+        class="interact-prompt interact-prompt--p2"
+        aria-live="polite"
+      >
+        Press <kbd>M</kbd> to interact
+      </p>
       <p id="climate-status" role="status" hidden></p>
       <p id="scene-status" role="status" hidden></p>
       <p id="room-error" role="alert" hidden></p>
@@ -100,19 +114,15 @@
       <label class="robot-chat-label" for="robot-chat-input"
         >Your message</label
       >
-      <div class="robot-chat-composer">
+      <form class="robot-chat-composer">
         <textarea
           id="robot-chat-input"
           class="robot-chat-input"
           rows="2"
           placeholder="Type a message..."
-          aria-describedby="robot-chat-note"
         ></textarea>
-        <button type="button" disabled>Send</button>
-      </div>
-      <p class="robot-chat-note" id="robot-chat-note">
-        Preview only. Messages are not sent.
-      </p>
+        <button type="submit" disabled>Send</button>
+      </form>
     </section>
     <section
       class="robot-chat"
@@ -142,19 +152,15 @@
       <label class="robot-chat-label" for="collaborative-robot-chat-input"
         >Your message</label
       >
-      <div class="robot-chat-composer">
+      <form class="robot-chat-composer">
         <textarea
           id="collaborative-robot-chat-input"
           class="robot-chat-input"
           rows="2"
           placeholder="Type a message..."
-          aria-describedby="collaborative-robot-chat-note"
         ></textarea>
-        <button type="button" disabled>Send</button>
-      </div>
-      <p class="robot-chat-note" id="collaborative-robot-chat-note">
-        Preview only. Messages are not sent.
-      </p>
+        <button type="submit" disabled>Send</button>
+      </form>
     </section>
     <script type="module" src="../src/website/Assistant.js"></script>
     <script type="module" src="../src/game/GameLoop.js"></script>
