@@ -18,10 +18,13 @@ const SHELTER_Z = -1;
 const SHELTER_W = 3.6;
 const SHELTER_D = 2.4;
 const SHELTER_H = 2.3;
+const VENT_GAP_BOTTOM = 1.05;
+const VENT_GAP_TOP = 1.95;
 const PILE_Z = 3.4;
 const PILE_SPACING = 4.2;
 const DISPLAY_X = -7.2;
 const EXIT_GUIDE_DEPTH = 4;
+const WALL_MATERIALS = new Set(["aluminum", "plastic", "cloth", "cardboard"]);
 
 const v = (x, y, z) => new THREE.Vector3(x, y, z);
 const mat = (color, extra = {}) => new THREE.MeshStandardMaterial({ color, roughness: 0.9, ...extra });
@@ -41,7 +44,7 @@ const weave = mat(0x8e7953, { roughness: 1 });
 const seam = mat(0x7d5834, { roughness: 0.95 });
 
 class ClimateChamber extends BaseRoom {
-  // Initializes room state, shelter layer slots, baseline temperatures, and builds the 3D scene
+  // Initializes room state, shelter layer slots, held player materials, and builds the 3D scene
   constructor(canvasWidth, canvasHeight, timeLimitMinutes = -1) {
     super(canvasWidth, canvasHeight);
     this.roomTimeLimitMinutes = timeLimitMinutes;
@@ -54,6 +57,10 @@ class ClimateChamber extends BaseRoom {
       vents: false,
     };
     this.heldMaterials = {
+      player1: null,
+      player2: null,
+    };
+    this.carriedMeshes = {
       player1: null,
       player2: null,
     };
@@ -482,6 +489,59 @@ class ClimateChamber extends BaseRoom {
     });
   }
 
+  // Builds a wall layer with both solid full-height panels and split vent-gap panels
+  #createWallLayer(name, offset, topHeight, frontHeight, material) {
+    const group = new THREE.Group();
+    group.name = name;
+    const solidPanels = [];
+    const ventedPanels = [];
+
+    const addPanel = (targetList, w, h, d, x, y, z) => {
+      const panel = new THREE.Mesh(new THREE.BoxGeometry(w, h, d), material);
+      panel.position.set(x, y, z);
+      panel.castShadow = true;
+      panel.receiveShadow = true;
+      group.add(panel);
+      targetList.push(panel);
+    };
+
+    const halfW = SHELTER_W / 2;
+    const halfD = SHELTER_D / 2;
+    const sideW = SHELTER_W - (offset < 0 ? 0.18 : 0);
+    const sideD = SHELTER_D - (offset < 0 ? 0.18 : 0);
+    const thickness = offset < 0 ? 0.07 : 0.06;
+
+    // Front cutaway sill (always present so Victor remains visible)
+    const frontSill = new THREE.Mesh(
+      new THREE.BoxGeometry(sideW, frontHeight, thickness),
+      material,
+    );
+    frontSill.position.set(0, frontHeight / 2, halfD + offset);
+    frontSill.castShadow = true;
+    frontSill.receiveShadow = true;
+    group.add(frontSill);
+
+    // Solid full-height panels (used when vents are NOT installed)
+    addPanel(solidPanels, thickness, topHeight, sideD, -halfW - offset, topHeight / 2, 0);
+    addPanel(solidPanels, thickness, topHeight, sideD, halfW + offset, topHeight / 2, 0);
+    addPanel(solidPanels, sideW, topHeight, thickness, 0, topHeight / 2, -halfD - offset);
+
+    // Split panels with a clean vent gap from VENT_GAP_BOTTOM to VENT_GAP_TOP (used when vents ARE installed)
+    const lowerH = VENT_GAP_BOTTOM;
+    const upperH = Math.max(0.08, topHeight - VENT_GAP_TOP);
+    const upperY = VENT_GAP_TOP + upperH / 2;
+
+    for (const sideX of [-halfW - offset, halfW + offset]) {
+      addPanel(ventedPanels, thickness, lowerH, sideD, sideX, lowerH / 2, 0);
+      addPanel(ventedPanels, thickness, upperH, sideD, sideX, upperY, 0);
+    }
+    addPanel(ventedPanels, sideW, lowerH, thickness, 0, lowerH / 2, -halfD - offset);
+    addPanel(ventedPanels, sideW, upperH, thickness, 0, upperY, -halfD - offset);
+
+    this.shelter.add(group);
+    return { group, solidPanels, ventedPanels };
+  }
+
   // Builds the wooden shelter frame, layer meshes (outer wall, inner wall, roof, barred vents), and two interaction zones
   #buildShelter() {
     this.shelter = new THREE.Group();
@@ -502,38 +562,9 @@ class ClimateChamber extends BaseRoom {
 
     const defaultCover = this.shelterMaterials.cloth;
 
-    // Outer wall layer wrapping left, right, back, and a low cutaway front sill so Victor stays visible
-    this.outerWallGroup = new THREE.Group();
-    this.outerWallGroup.name = "shelter-outer-wall";
-    const addOuterPanel = (w, h, d, x, y, z) => {
-      const panel = new THREE.Mesh(new THREE.BoxGeometry(w, h, d), defaultCover);
-      panel.position.set(x, y, z);
-      panel.castShadow = true;
-      panel.receiveShadow = true;
-      this.outerWallGroup.add(panel);
-    };
-    addOuterPanel(0.06, SHELTER_H - 0.1, SHELTER_D, -halfW - 0.04, SHELTER_H / 2, 0);
-    addOuterPanel(0.06, SHELTER_H - 0.1, SHELTER_D, halfW + 0.04, SHELTER_H / 2, 0);
-    addOuterPanel(SHELTER_W, SHELTER_H - 0.1, 0.06, 0, SHELTER_H / 2, -halfD - 0.04);
-    addOuterPanel(SHELTER_W, 0.55, 0.06, 0, 0.275, halfD + 0.04);
-    this.shelter.add(this.outerWallGroup);
-
-    // Inner wall layer slightly inset inside the wooden posts for thermal insulation
-    this.innerWallGroup = new THREE.Group();
-    this.innerWallGroup.name = "shelter-inner-wall";
-    const innerH = SHELTER_H - 0.25;
-    const addInnerPanel = (w, h, d, x, y, z) => {
-      const panel = new THREE.Mesh(new THREE.BoxGeometry(w, h, d), defaultCover);
-      panel.position.set(x, y, z);
-      panel.castShadow = true;
-      panel.receiveShadow = true;
-      this.innerWallGroup.add(panel);
-    };
-    addInnerPanel(0.07, innerH, SHELTER_D - 0.18, -halfW + 0.08, innerH / 2, 0);
-    addInnerPanel(0.07, innerH, SHELTER_D - 0.18, halfW - 0.08, innerH / 2, 0);
-    addInnerPanel(SHELTER_W - 0.18, innerH, 0.07, 0, innerH / 2, -halfD + 0.08);
-    addInnerPanel(SHELTER_W - 0.18, 0.45, 0.07, 0, 0.225, halfD - 0.08);
-    this.shelter.add(this.innerWallGroup);
+    // Outer and inner wall layers support both solid full-height mode and split vent-gap mode
+    this.outerWallLayer = this.#createWallLayer("shelter-outer-wall", 0.04, SHELTER_H - 0.1, 0.55, defaultCover);
+    this.innerWallLayer = this.#createWallLayer("shelter-inner-wall", -0.08, SHELTER_H - 0.25, 0.45, defaultCover);
 
     // Overhead roof panel resting across the top of the four corner posts
     this.roofMesh = new THREE.Mesh(
@@ -546,21 +577,37 @@ class ClimateChamber extends BaseRoom {
     this.roofMesh.receiveShadow = true;
     this.shelter.add(this.roofMesh);
 
-    // Prison-style metal bar vents along the side and back openings to allow warm air circulation
+    // Metal bar vents spanning the open vent gap (VENT_GAP_BOTTOM to VENT_GAP_TOP) along left, right, and back
     this.ventBarsGroup = new THREE.Group();
     this.ventBarsGroup.name = "shelter-vent-bars";
-    const ventBarGeo = new THREE.CylinderGeometry(0.025, 0.025, SHELTER_H - 0.15, 10);
-    for (const sideX of [-halfW - 0.09, halfW + 0.09]) {
-      for (let i = 0; i < 7; i++) {
+    const gapHeight = VENT_GAP_TOP - VENT_GAP_BOTTOM;
+    const gapCenterY = (VENT_GAP_BOTTOM + VENT_GAP_TOP) / 2;
+    const ventBarGeo = new THREE.CylinderGeometry(0.025, 0.025, gapHeight + 0.04, 10);
+
+    for (const sideX of [-halfW, halfW]) {
+      for (const railY of [VENT_GAP_BOTTOM, VENT_GAP_TOP]) {
+        const rail = new THREE.Mesh(new THREE.BoxGeometry(0.14, 0.035, SHELTER_D - 0.12), bars);
+        rail.position.set(sideX, railY, 0);
+        rail.castShadow = true;
+        this.ventBarsGroup.add(rail);
+      }
+      for (let i = 0; i < 8; i++) {
         const bar = new THREE.Mesh(ventBarGeo, bars);
-        bar.position.set(sideX, SHELTER_H / 2, -halfD + 0.25 + i * ((SHELTER_D - 0.5) / 6));
+        bar.position.set(sideX, gapCenterY, -halfD + 0.2 + i * ((SHELTER_D - 0.4) / 7));
         bar.castShadow = true;
         this.ventBarsGroup.add(bar);
       }
     }
-    for (let i = 0; i < 9; i++) {
+
+    for (const railY of [VENT_GAP_BOTTOM, VENT_GAP_TOP]) {
+      const rail = new THREE.Mesh(new THREE.BoxGeometry(SHELTER_W - 0.12, 0.035, 0.14), bars);
+      rail.position.set(0, railY, -halfD);
+      rail.castShadow = true;
+      this.ventBarsGroup.add(rail);
+    }
+    for (let i = 0; i < 11; i++) {
       const bar = new THREE.Mesh(ventBarGeo, bars);
-      bar.position.set(-halfW + 0.3 + i * ((SHELTER_W - 0.6) / 8), SHELTER_H / 2, -halfD - 0.09);
+      bar.position.set(-halfW + 0.25 + i * ((SHELTER_W - 0.5) / 10), gapCenterY, -halfD);
       bar.castShadow = true;
       this.ventBarsGroup.add(bar);
     }
@@ -568,6 +615,7 @@ class ClimateChamber extends BaseRoom {
 
     this.shelterGeometry = new THREE.BoxGeometry(1, 1, 1);
     this.carriedGeometry = new THREE.BoxGeometry(0.75, 0.08, 0.55);
+    this.#buildPlacementPreviews();
     this.scene.add(this.shelter);
 
     // Front interaction zone (Player 1 -> Roof, Player 2 -> Inner Wall)
@@ -594,30 +642,237 @@ class ClimateChamber extends BaseRoom {
     this.#syncShelterVisuals();
   }
 
-  // Updates visibility and material swatches of the outer wall, inner wall, roof, and barred vents from shelterState
+  // Creates transparent red (Player 1) and blue (Player 2) placeholder ghosts for placing and removing shelter parts
+  #buildPlacementPreviews() {
+    this.previewMaterials = {
+      player1: new THREE.MeshBasicMaterial({
+        color: 0xd93645,
+        transparent: true,
+        opacity: 0.35,
+        depthWrite: false,
+        side: THREE.DoubleSide,
+        polygonOffset: true,
+        polygonOffsetFactor: -2,
+      }),
+      player2: new THREE.MeshBasicMaterial({
+        color: 0x287bd1,
+        transparent: true,
+        opacity: 0.35,
+        depthWrite: false,
+        side: THREE.DoubleSide,
+        polygonOffset: true,
+        polygonOffsetFactor: -2,
+      }),
+    };
+
+    const cloneAsGhost = (source, material, name) => {
+      const ghost = source.clone();
+      ghost.name = name;
+      ghost.visible = false;
+      ghost.traverse((child) => {
+        if (child.isMesh) {
+          child.material = material;
+          child.castShadow = false;
+          child.receiveShadow = false;
+        }
+      });
+      this.shelter.add(ghost);
+      return ghost;
+    };
+
+    this.placementPreviews = {
+      outerWall: cloneAsGhost(this.outerWallLayer.group, this.previewMaterials.player1, "preview-outer-wall"),
+      roof: cloneAsGhost(this.roofMesh, this.previewMaterials.player1, "preview-roof"),
+      innerWall: cloneAsGhost(this.innerWallLayer.group, this.previewMaterials.player2, "preview-inner-wall"),
+      vents: cloneAsGhost(this.ventBarsGroup, this.previewMaterials.player2, "preview-vents"),
+    };
+  }
+
+  // Keeps wall ghost panel visibility (solid vs vent-gap) synced with the live wall layers
+  #syncPreviewWallModes(hasVents) {
+    for (const [previewKey, layer] of [
+      ["outerWall", this.outerWallLayer],
+      ["innerWall", this.innerWallLayer],
+    ]) {
+      const previewGroup = this.placementPreviews[previewKey];
+      layer.group.children.forEach((sourceChild, index) => {
+        const ghostChild = previewGroup.children[index];
+        if (ghostChild) {
+          ghostChild.visible = hasVents
+            ? !layer.solidPanels.includes(sourceChild)
+            : !layer.ventedPanels.includes(sourceChild);
+        }
+      });
+    }
+  }
+
+  // Shows each player's red/blue ghost only for the primary in-range target (inRange[0])
+  #updatePlacementPreviews(elapsedTime) {
+    const p1PrimaryZone = this.player1?.getInRange()?.[0] ?? null;
+    const p2PrimaryZone = this.player2?.getInRange()?.[0] ?? null;
+    const p1Held = this.heldMaterials.player1;
+    const p2Held = this.heldMaterials.player2;
+    const { outerWall, innerWall, roof, vents } = this.shelterState;
+    const hasWall = Boolean(outerWall || innerWall);
+
+    const p1CanPlace = Boolean(p1Held && WALL_MATERIALS.has(p1Held));
+    const p1Empty = !p1Held;
+    const p2CanPlaceWall = Boolean(p2Held && WALL_MATERIALS.has(p2Held));
+    const p2CanPlaceBars = p2Held === "bars" && !vents && hasWall;
+    const p2Empty = !p2Held;
+
+    this.placementPreviews.outerWall.visible =
+      p1PrimaryZone === "shelter-side-back" && (p1CanPlace || (p1Empty && Boolean(outerWall)));
+
+    this.placementPreviews.roof.visible =
+      p1PrimaryZone === "shelter-front" && (p1CanPlace || (p1Empty && Boolean(roof)));
+
+    this.placementPreviews.innerWall.visible =
+      p2PrimaryZone === "shelter-front" && (p2CanPlaceWall || (p2Empty && Boolean(innerWall)));
+
+    this.placementPreviews.vents.visible =
+      p2PrimaryZone === "shelter-side-back" && (p2CanPlaceBars || (p2Empty && Boolean(vents)));
+
+    const pulse = 0.28 + 0.12 * Math.sin(elapsedTime * 5);
+    this.previewMaterials.player1.opacity = pulse;
+    this.previewMaterials.player2.opacity = pulse;
+  }
+
+  // Updates visibility, vent-gap panel splits, and material swatches of all shelter layers from shelterState
   #syncShelterVisuals() {
     const { outerWall, innerWall, roof, vents } = this.shelterState;
+    const hasVents = Boolean(vents);
 
-    this.outerWallGroup.visible = Boolean(outerWall);
-    if (outerWall && this.shelterMaterials[outerWall]) {
-      for (const panel of this.outerWallGroup.children) {
-        panel.material = this.shelterMaterials[outerWall];
+    const syncWallLayer = (layer, materialKey) => {
+      layer.group.visible = Boolean(materialKey);
+      const material = materialKey ? this.shelterMaterials[materialKey] : null;
+      for (const panel of layer.solidPanels) {
+        panel.visible = !hasVents;
+        if (material) panel.material = material;
       }
-    }
+      for (const panel of layer.ventedPanels) {
+        panel.visible = hasVents;
+        if (material) panel.material = material;
+      }
+      // Front sill is always visible when the wall is installed
+      layer.group.children[0].visible = true;
+      if (material) layer.group.children[0].material = material;
+    };
 
-    this.innerWallGroup.visible = Boolean(innerWall);
-    if (innerWall && this.shelterMaterials[innerWall]) {
-      for (const panel of this.innerWallGroup.children) {
-        panel.material = this.shelterMaterials[innerWall];
-      }
-    }
+    syncWallLayer(this.outerWallLayer, outerWall);
+    syncWallLayer(this.innerWallLayer, innerWall);
 
     this.roofMesh.visible = Boolean(roof);
     if (roof && this.shelterMaterials[roof]) {
       this.roofMesh.material = this.shelterMaterials[roof];
     }
 
-    this.ventBarsGroup.visible = Boolean(vents);
+    this.ventBarsGroup.visible = hasVents;
+    this.#syncPreviewWallModes(hasVents);
+  }
+
+  // Builds a visual swatch (flat sheet or bundled bars) carried in front of a player's hands
+  #buildCarriedVisual(materialName) {
+    const material = this.baseMaterials[materialName];
+    if (!material) return null;
+
+    if (materialName === "bars") {
+      const bundle = new THREE.Group();
+      const rodGeo = new THREE.CylinderGeometry(0.03, 0.03, 0.7, 10);
+      for (let i = 0; i < 4; i++) {
+        const rod = new THREE.Mesh(rodGeo, material);
+        rod.rotation.z = Math.PI / 2;
+        rod.position.set(0, 0, (i - 1.5) * 0.11);
+        rod.castShadow = true;
+        bundle.add(rod);
+      }
+      bundle.position.set(0, 0.08, 0.42);
+      bundle.userData.noPlayerCollision = true;
+      return bundle;
+    }
+
+    const sheet = new THREE.Mesh(this.carriedGeometry, material);
+    sheet.position.set(0, 0.08, 0.42);
+    sheet.castShadow = true;
+    sheet.userData.noPlayerCollision = true;
+    return sheet;
+  }
+
+  // Equips or clears the material carried by a player and syncs the visual mesh attached to their body
+  #setHeldMaterial(playerName, materialName) {
+    const player = playerName === "player1" ? this.player1 : this.player2;
+    this.heldMaterials[playerName] = materialName ?? null;
+
+    const existing = this.carriedMeshes[playerName];
+    if (existing) {
+      existing.removeFromParent();
+      this.carriedMeshes[playerName] = null;
+    }
+
+    if (!materialName || !player?.mesh) return;
+
+    const visual = this.#buildCarriedVisual(materialName);
+    if (visual) {
+      player.mesh.add(visual);
+      this.carriedMeshes[playerName] = visual;
+    }
+  }
+
+  // Installs a held material into a role-assigned shelter slot or picks an existing layer back up into empty hands
+  #handleShelterInteract(playerName, zoneName) {
+    const held = this.heldMaterials[playerName];
+
+    if (playerName === "player1") {
+      // Player 1 manages the Outer Wall (side/back zone) and Roof (front zone)
+      const slot = zoneName === "shelter-side-back" ? "outerWall" : "roof";
+      const current = this.shelterState[slot];
+
+      if (held && WALL_MATERIALS.has(held)) {
+        this.shelterState[slot] = held;
+        this.#setHeldMaterial(playerName, null);
+        this.#syncShelterVisuals();
+      } else if (!held && current) {
+        this.shelterState[slot] = null;
+        // Clear vents if neither outer nor inner wall remains to hold them
+        if (!this.shelterState.outerWall && !this.shelterState.innerWall) {
+          this.shelterState.vents = false;
+        }
+        this.#setHeldMaterial(playerName, current);
+        this.#syncShelterVisuals();
+      }
+      return;
+    }
+
+    // Player 2 manages the Inner Wall (front zone) and Metal Bar Vents (side/back zone)
+    if (zoneName === "shelter-front") {
+      const current = this.shelterState.innerWall;
+      if (held && WALL_MATERIALS.has(held)) {
+        this.shelterState.innerWall = held;
+        this.#setHeldMaterial(playerName, null);
+        this.#syncShelterVisuals();
+      } else if (!held && current) {
+        this.shelterState.innerWall = null;
+        if (!this.shelterState.outerWall && !this.shelterState.innerWall) {
+          this.shelterState.vents = false;
+        }
+        this.#setHeldMaterial(playerName, current);
+        this.#syncShelterVisuals();
+      }
+      return;
+    }
+
+    if (zoneName === "shelter-side-back") {
+      const hasWall = Boolean(this.shelterState.outerWall || this.shelterState.innerWall);
+      if (held === "bars" && !this.shelterState.vents && hasWall) {
+        this.shelterState.vents = true;
+        this.#setHeldMaterial(playerName, null);
+        this.#syncShelterVisuals();
+      } else if (!held && this.shelterState.vents) {
+        this.shelterState.vents = false;
+        this.#setHeldMaterial(playerName, "bars");
+        this.#syncShelterVisuals();
+      }
+    }
   }
 
   // Builds the back-wall canvas monitor displaying Victor's temperature and ambient greenhouse air temperature
@@ -808,8 +1063,37 @@ class ClimateChamber extends BaseRoom {
     this.initInteractables();
   }
 
-  // Updates per-frame room animation and simulation state
+  // Handles material pickup/return at piles and role-split shelter placement or empty-hand retrieval
+  interact(playerName, actionType) {
+    const isValidAction =
+      (playerName === "player1" && actionType === 0) ||
+      (playerName === "player2" && actionType === 1);
+    if (!isValidAction) return null;
+
+    const player = playerName === "player1" ? this.player1 : this.player2;
+    const primaryTarget = player?.getInRange()?.[0] ?? null;
+    if (!primaryTarget) return null;
+
+    // Pick up, swap, or return materials when interacting with the primary material pile in range
+    if (primaryTarget.startsWith("material-")) {
+      const materialName = primaryTarget.slice("material-".length);
+      const currentHeld = this.heldMaterials[playerName];
+      this.#setHeldMaterial(playerName, currentHeld === materialName ? null : materialName);
+      return null;
+    }
+
+    // Install or pick up shelter layers according to the primary shelter zone in range
+    if (primaryTarget === "shelter-front" || primaryTarget === "shelter-side-back") {
+      this.#handleShelterInteract(playerName, primaryTarget);
+      return null;
+    }
+
+    return null;
+  }
+
+  // Updates per-frame placement ghost visibility and room animation state
   animate(elapsedTime, deltaTime, inputs) {
+    this.#updatePlacementPreviews(elapsedTime);
     return null;
   }
 }
