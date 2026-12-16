@@ -3,6 +3,7 @@ import Player from "../game/core/Player.js";
 import PlayerController from "../game/core/PlayerController.js";
 import BaseRoom from "./BaseRoom.js";
 import { addMazeStyleDoor } from "./Door.js";
+import { logger } from "../website/Logger.js";
 
 const ROOM_W = 26, ROOM_D = 16, WALL_H = 6;
 const FLOOR_TILE_H = 1.5;
@@ -35,6 +36,8 @@ const WALL_CHUNK_H = 0.85;
 const WALL_HALF_THICKNESS = 0.2;
 const EXIT_DOOR_W = 1.6, EXIT_DOOR_H = 2.2;
 const EXIT_GUIDE_DEPTH = 3;
+const DOOR_COOP_WINDOW_SEC = 2;
+const DOOR_OPEN_DURATION_SEC = 5;
 
 const v = (x, y, z) => new THREE.Vector3(x, y, z);
 const mat = (color, extra = {}) => new THREE.MeshStandardMaterial({ color, roughness: 0.7, ...extra });
@@ -44,7 +47,7 @@ const concrete = mat(0xb4b0a6, { roughness: 0.9 });
 const black = mat(0x111111);
 
 class DemolitionLab extends BaseRoom {
-    constructor(canvasWidth, canvasHeight) {
+    constructor(canvasWidth, canvasHeight, timeLimitMinutes = -1) {
         super(canvasWidth, canvasHeight);
         this.wallChunks = [];
         this.materials = [];
@@ -60,7 +63,24 @@ class DemolitionLab extends BaseRoom {
         this.resetButtonTimer = 0;
         this.ballShards = null;
         this.shardTime = 0;
+        this.currentTime = 0;
+        this.roomStartTime = null;
+        this.doorOpen = false;
+        this.completed = false;
+        this.timedOut = false;
+        this.setTimeLimit(timeLimitMinutes);
         this.build();
+    }
+
+    // Configures the room time limit from a setup value in minutes (-1 disables the timer)
+    setTimeLimit(minutes) {
+        this.roomTimeLimitMinutes = minutes;
+        this.roomStartTime = null;
+        if (minutes === -1 || minutes == null || !Number.isFinite(minutes)) {
+            this.roomTimeLimitSec = Infinity;
+        } else {
+            this.roomTimeLimitSec = Math.max(0, minutes * 60);
+        }
     }
 
     // Constructs the room shell, crane assembly, stations, 3-chunk red wall, exit door, and players
@@ -472,6 +492,112 @@ class DemolitionLab extends BaseRoom {
         });
     }
 
+    // Returns true once all 3 barrier chunks have been destroyed
+    #isWallBreached() {
+        return this.wallChunks.every((chunk) => !chunk.intact);
+    }
+
+    // Determines whether a player has stepped across the exit doorway plane into the exit lane
+    #isPlayerPastDoor(player, door) {
+        if (!player?.mesh) return false;
+        const { x, z } = player.mesh.position;
+        return z <= door.z && Math.abs(x - door.x) <= door.width;
+    }
+
+    // Checks whether the player's interaction sensor box overlaps the exit door backing collider
+    #isPlayerInDoorRange(player, door) {
+        if (!player?.mesh) return false;
+
+        const zoneHalf = player.zone?.halfExtents?.();
+        const doorHalf = door.backing?.userData?.collider?.halfExtents?.();
+
+        if (!zoneHalf || !doorHalf) return false;
+
+        const { x, z } = player.mesh.position;
+        return (
+            Math.abs(x - door.x) <= doorHalf.x + zoneHalf.x &&
+            Math.abs(z - door.z) <= doorHalf.z + zoneHalf.z
+        );
+    }
+
+    // Keeps both the Three.js mesh and Rapier kinematic body aligned when repositioning a player
+    #movePlayerTo(player, x, z) {
+        if (!player?.mesh) return;
+        player.mesh.position.set(x, player.mesh.position.y, z);
+        if (player.body) {
+            player.body.setTranslation(player.mesh.position, true);
+            player.body.setNextKinematicTranslation(player.mesh.position);
+        }
+    }
+
+    // Swings the open exit door, completes the room when both players pass, or nudges a lone player back on timeout
+    #doorIsOpen(door, elapsedTime, deltaTime) {
+        door.panel.rotation.y = Math.min(
+            Math.PI / 2,
+            door.panel.rotation.y + deltaTime * 2,
+        );
+
+        // Complete the room and return to the maze once both players cross the open doorway
+        if (
+            this.#isPlayerPastDoor(this.player1, door) &&
+            this.#isPlayerPastDoor(this.player2, door)
+        ) {
+            door.used = true;
+            this.completed = true;
+
+            door.open = false;
+            this.doorOpen = false;
+            door.closeAtTime = 0;
+            door.panel.rotation.y = 0;
+            door.backing?.userData?.collider?.setEnabled(true);
+
+            this.player1.removeFromRange("door-exit");
+            this.player2.removeFromRange("door-exit");
+
+            this.#movePlayerTo(this.player1, this.player1.mesh.position.x, door.z + 2.5);
+            this.#movePlayerTo(this.player2, this.player2.mesh.position.x, door.z + 2.5);
+
+            return { switchRoom: "maze" };
+        }
+
+        // Close the door and restore collision once the open window expires
+        if (elapsedTime >= door.closeAtTime) {
+            door.open = false;
+            this.doorOpen = false;
+            door.closeAtTime = 0;
+            door.backing?.userData?.collider?.setEnabled(true);
+
+            for (const player of [this.player1, this.player2]) {
+                if (
+                    player?.mesh &&
+                    Math.abs(player.mesh.position.x - door.x) <= door.width &&
+                    player.mesh.position.z <= door.z + 0.35
+                ) {
+                    this.#movePlayerTo(player, door.x, door.z + 2.5);
+                }
+
+                if (this.#isPlayerInDoorRange(player, door) && !player.getInRange().includes("door-exit")) {
+                    player.addToRange("door-exit");
+                }
+            }
+        }
+
+        return null;
+    }
+
+    // Checks the room time limit against the animate clock and returns players to the maze if time expires
+    #updateRoomTimer(elapsedTime) {
+        if (this.completed || this.timedOut || !Number.isFinite(this.roomTimeLimitSec)) {
+            return null;
+        }
+
+        if (elapsedTime - this.roomStartTime < this.roomTimeLimitSec) return null;
+
+        this.timedOut = true;
+        this.craneOperator = null;
+        return { switchRoom: "maze" };
+    }
+
     // Syncs a wall chunk's Rapier collider and kinematic rigid body with its transform and active state
     #syncChunkPhysics(chunk, enabled, pos = chunk.homePos, rotZ = 0) {
         if (!chunk?.collider || !chunk?.body) return;
@@ -564,16 +690,29 @@ class DemolitionLab extends BaseRoom {
         }
     }
 
+    // Logs a crane/wall impact outcome attributed to the active crane operator if one is locked in
+    #logWallEvent(actionName) {
+        if (this.craneOperator) {
+            logger.logAction(actionName, this.craneOperator);
+        } else {
+            logger.logAction(actionName);
+        }
+    }
+
     // Evaluates material type, swing speed, and vertical hit height when the chained ball strikes the wall
     #handleWallImpact(hitChunk, impactSpeed) {
         if (!this.chainedMaterial || !hitChunk) return;
 
-        if (impactSpeed < MIN_BREAK_SPEED) return;
-
         const matName = this.chainedMaterial.name;
+
+        if (impactSpeed < MIN_BREAK_SPEED) {
+            this.#logWallEvent(`wall_rammed_${matName}_${hitChunk.name}`);
+            return;
+        }
 
         if (matName === "glass") {
             // Glass breaks nothing, shatters on impact, respawns on the table, and clears the hook
+            this.#logWallEvent(`glass_ball_shattered_${hitChunk.name}`);
             this.#spawnGlassBallShards(this.ball.position, this.chainedMaterial.material);
             this.chainedMaterial.cube.visible = true;
             this.chainedMaterial = null;
@@ -585,6 +724,7 @@ class DemolitionLab extends BaseRoom {
 
         if (matName === "wood") {
             // Wood rebounds cleanly without breaking any chunk
+            this.#logWallEvent(`wall_rammed_wood_${hitChunk.name}`);
             return;
         }
 
@@ -592,6 +732,9 @@ class DemolitionLab extends BaseRoom {
             // Stone breaks only the top chunk
             if (hitChunk.name === "top") {
                 this.#destroyChunk(hitChunk);
+                this.#logWallEvent("wall_top_broken_stone");
+            } else {
+                this.#logWallEvent(`wall_rammed_stone_${hitChunk.name}`);
             }
             return;
         }
@@ -602,12 +745,15 @@ class DemolitionLab extends BaseRoom {
                 for (const chunk of this.wallChunks) {
                     this.#destroyChunk(chunk);
                 }
+                this.#logWallEvent("wall_broken_steel");
             } else if (hitChunk.name === "top") {
                 // Hitting the top chunk with metal breaks only the top section
                 this.#destroyChunk(hitChunk);
+                this.#logWallEvent("wall_top_broken_steel");
             } else if (hitChunk.name === "bottom") {
                 // Hitting the bottom chunk with metal knocks out the base and tumbles remaining sections
                 this.#tumbleWall();
+                this.#logWallEvent("wall_tumbled_steel");
             }
         }
     }
@@ -787,7 +933,7 @@ class DemolitionLab extends BaseRoom {
         }
     }
 
-    // Handles console lock-in, material staging/swapping, loading station chaining, and wall reset button
+    // Handles console lock-in, material staging, crane ball connection, wall reset, and co-op exit door
     interact(playerName, actionType) {
         const isValidAction =
             (playerName === "player1" && actionType === 0) ||
@@ -797,6 +943,7 @@ class DemolitionLab extends BaseRoom {
         // Release the active operator from the crane console on a second interact press
         if (this.craneOperator === playerName) {
             this.craneOperator = null;
+            logger.logAction("crane_console_released", playerName);
             return null;
         }
 
@@ -805,9 +952,12 @@ class DemolitionLab extends BaseRoom {
 
         // Lock into the crane console if it is in range and not currently occupied by the other player
         if (inRange.includes("crane-console")) {
-            if (!this.craneOperator) {
-                this.craneOperator = playerName;
+            if (this.craneOperator) {
+                logger.logAction("crane_console_occupied", playerName);
+                return null;
             }
+            this.craneOperator = playerName;
+            logger.logAction("crane_console_interact", playerName);
             return null;
         }
 
@@ -815,20 +965,29 @@ class DemolitionLab extends BaseRoom {
         if (inRange.includes("reset-wall")) {
             this.resetButtonTimer = 0.25;
             this.#resetWall();
+            logger.logAction("reset_wall", playerName);
             return null;
         }
 
-        // Stage or swap a material onto the loading station cradle whenever no ball is attached to the crane
+        // Stage or swap a material onto the loading station cradle, or log if a ball is already connected
         const materialTarget = inRange.find((name) => name.startsWith("material-"));
-        if (materialTarget && !this.chainedMaterial) {
+        if (materialTarget) {
             const entry = this.materials.find((m) => `material-${m.name}` === materialTarget);
-            if (entry && entry !== this.stagedMaterial) {
+            if (!entry) return null;
+
+            if (this.chainedMaterial) {
+                logger.logAction(`stage_ball_${entry.name}_blocked_crane_connected`, playerName);
+                return null;
+            }
+
+            if (entry !== this.stagedMaterial) {
                 if (this.stagedMaterial) {
                     this.stagedMaterial.cube.visible = true;
                 }
                 this.stagedMaterial = entry;
                 entry.cube.visible = false;
                 this.#updateCraneRig();
+                logger.logAction(`stage_ball_${entry.name}`, playerName);
             }
             return null;
         }
@@ -836,18 +995,57 @@ class DemolitionLab extends BaseRoom {
         // Attach a staged ball onto the hook or dismount an attached ball back onto the loading cradle
         if (inRange.includes("loading-station")) {
             const craneAtLoader = Math.abs(this.crane.position.x - CRANE_HOME_X) <= CRANE_LOAD_TOLERANCE;
-            if (!craneAtLoader) return null;
+            if (!craneAtLoader) {
+                logger.logAction("loading_station_crane_out_of_range", playerName);
+                return null;
+            }
 
             if (this.stagedMaterial && !this.chainedMaterial) {
                 this.chainedMaterial = this.stagedMaterial;
                 this.stagedMaterial = null;
                 this.#updateCraneRig();
+                logger.logAction(`connect_ball_${this.chainedMaterial.name}`, playerName);
             } else if (this.chainedMaterial) {
                 this.stagedMaterial = this.chainedMaterial;
                 this.chainedMaterial = null;
                 this.swingAngle = 0;
                 this.swingVel = 0;
                 this.#updateCraneRig();
+                logger.logAction(`disconnect_ball_${this.stagedMaterial.name}`, playerName);
+            } else {
+                logger.logAction("loading_station_empty", playerName);
+            }
+            return null;
+        }
+
+        // Log and handle exit door interactions once the red wall barrier has been breached
+        if (inRange.includes("door-exit") && this.exitDoor) {
+            logger.logAction("door_interact_exit", playerName);
+
+            if (!this.#isWallBreached() || this.exitDoor.used || this.exitDoor.open) {
+                return null;
+            }
+
+            this.exitDoor.interactions[playerName] = this.currentTime;
+
+            const { player1: p1Time, player2: p2Time } = this.exitDoor.interactions;
+
+            if (
+                p1Time !== null &&
+                p2Time !== null &&
+                Math.abs(p1Time - p2Time) <= DOOR_COOP_WINDOW_SEC &&
+                this.player1?.getInRange().includes("door-exit") &&
+                this.player2?.getInRange().includes("door-exit")
+            ) {
+                this.exitDoor.interactions.player1 = null;
+                this.exitDoor.interactions.player2 = null;
+
+                this.exitDoor.open = true;
+                this.doorOpen = true;
+                this.exitDoor.closeAtTime = this.currentTime + DOOR_OPEN_DURATION_SEC;
+                this.exitDoor.backing?.userData?.collider?.setEnabled(false);
+
+                logger.logAction("door_unlocked_exit", playerName);
             }
             return null;
         }
@@ -855,9 +1053,27 @@ class DemolitionLab extends BaseRoom {
         return null;
     }
 
-    // Updates crane pendulum physics, reset button animation, and glass shatter particles each frame
+    // Updates room timer, crane pendulum physics, exit door state, reset button, and glass shards each frame
     animate(elapsedTime, deltaTime, inputs) {
+        this.currentTime = elapsedTime;
+        if (this.roomStartTime === null) this.roomStartTime = elapsedTime;
+
+        const timeoutSwitch = this.#updateRoomTimer(elapsedTime);
+        if (timeoutSwitch) return timeoutSwitch;
+
         this.#updateCranePhysics(deltaTime, inputs);
+
+        if (this.exitDoor) {
+            if (this.exitDoor.open) {
+                const switchRoom = this.#doorIsOpen(this.exitDoor, elapsedTime, deltaTime);
+                if (switchRoom) return switchRoom;
+            } else if (this.exitDoor.panel.rotation.y > 0) {
+                this.exitDoor.panel.rotation.y = Math.max(
+                    0,
+                    this.exitDoor.panel.rotation.y - deltaTime * 2,
+                );
+            }
+        }
 
         if (this.resetButtonMesh) {
             if (this.resetButtonTimer > 0) {
@@ -883,20 +1099,7 @@ class DemolitionLab extends BaseRoom {
             }
         }
 
-        // Temporary debug wireframe in animate() — shows all active Rapier colliders in this.world
-        if (this.physicsEngine?.world) {
-            if (!this.debugLines) {
-                this.debugLines = new THREE.LineSegments(
-                    new THREE.BufferGeometry(),
-                    new THREE.LineBasicMaterial({ vertexColors: true })
-                );
-                this.scene.add(this.debugLines);
-            }
-
-            const { vertices, colors } = this.physicsEngine.world.debugRender();
-            this.debugLines.geometry.setAttribute("position", new THREE.BufferAttribute(vertices, 3));
-            this.debugLines.geometry.setAttribute("color", new THREE.BufferAttribute(colors, 4));
-        }
+        return null;
     }
 }
 
