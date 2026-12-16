@@ -69,7 +69,8 @@ class ResonanceLab extends BaseRoom {
         this.completed = false;
         this.timedOut = false;
         this.setTimeLimit(timeLimitMinutes);
-        this.waveDisplays = [];
+        this.outputAnalyzer = null;
+        this.glassAnalyzer = null;
         this.exitDoor = null;
         this.build();
     }
@@ -91,9 +92,7 @@ class ResonanceLab extends BaseRoom {
         this.#setUpFloorAndWalls();
         this.#setUpGlassPane();
         this.#setUpSpeaker();
-        this.#setUpAnalyzerWires();
-        this.#setUpWaveDisplay();
-        this.#setUpReadouts();
+        this.#setUpAnalyzers();
         this.objects = addResonanceLabObjects(this.scene);
         this.exitDoorPosition = this.objects.exit.localToWorld(v(1.5, 0, 0));
         this.#setUpInteractableObjects();
@@ -287,90 +286,199 @@ class ResonanceLab extends BaseRoom {
         this.scene.add(speakerRim);
     }
 
-    #setUpAnalyzerWires() {
-        this.#addAnalyzerWire(
-            [
-                [-5, 0.15, -0.3],
-                [-5.2, 0.07, -0.8],
-                [-5.4, 0.06, -2.3],
-                [-5.6, 0.06, -4.5],
-                [-5.8, 0.06, -6.7],
-                [-6, 0.06, -7.35],
-                [-6, 0.08, -7.7],
-                [-6, 0.25, BACK_Z + 0.03],
-                [-6, 0.45, BACK_Z + 0.03],
-                [-6, 1.02, BACK_Z + 0.03],
-            ],
-            0x55e6ff,
-        );
-        this.#addAnalyzerWire(
-            [
-                [1.4, 0.7, 2.6],
-                [1.9, 0.7, 2.6],
-                [2.25, 0.25, 2.6],
-                [2.4, 0.07, 2.2],
-                [2.45, 0.06, 1.4],
-                [2.4, 0.06, -0.8],
-                [2.4, 0.06, -2.3],
-                [4.3, 0.06, -4.5],
-                [5.8, 0.06, -6.7],
-                [6, 0.06, -7.35],
-                [6, 0.08, -7.7],
-                [6, 0.25, BACK_Z + 0.03],
-                [6, 0.45, BACK_Z + 0.03],
-                [6, 1.02, BACK_Z + 0.03],
-            ],
-            0xffc66d,
-        );
+    // Creates the left Hz/dB analyzer and right glass-response analyzer on the back wall
+    #setUpAnalyzers() {
+        this.outputAnalyzer = this.#createAnalyzerScreen(-6, "output-analyzer");
+        this.glassAnalyzer = this.#createAnalyzerScreen(6, "glass-response-analyzer");
+        this.#updateAnalyzers();
     }
 
-    // Creates the left amplitude monitor and right frequency monitor on the back wall
-    #setUpWaveDisplay() {
-        this.#addWaveDisplay(-6, "#55e6ff", "AMPLITUDE", this.waterLevel * 100, 4);
-        this.#addWaveDisplay(6, "#ffc66d", "FREQUENCY", 75, this.frequency * 0.01);
-    }
-
-    #setUpReadouts() {
-        this.frequencyReadout = this.#addReadout(6, "frequency-readout", "#ffc66d");
-        this.decibelReadout = this.#addReadout(-6, "decibel-readout", "#55e6ff");
-        this.#updateReadouts();
-    }
-
-    #addReadout(x, name, color) {
+    #createAnalyzerScreen(x, name) {
         const canvas = document.createElement("canvas");
         canvas.width = 512;
-        canvas.height = 128;
+        canvas.height = 368;
         const context = canvas.getContext("2d");
-        if (!context) throw new Error(`Unable to create the ${name}.`);
+        if (!context) throw new Error(`Unable to create ${name}.`);
+
         const texture = new THREE.CanvasTexture(canvas);
         texture.colorSpace = THREE.SRGBColorSpace;
         const mesh = new THREE.Mesh(
-            new THREE.PlaneGeometry(2.8, 0.7),
+            new THREE.PlaneGeometry(3.2, 2.3),
             new THREE.MeshBasicMaterial({ map: texture, toneMapped: false }),
         );
         mesh.name = name;
-        mesh.position.set(x, 3.65, BACK_Z + 0.02);
+        mesh.position.set(x, 2.35, BACK_Z + 0.01);
         this.scene.add(mesh);
-        return { context, texture, mesh, color, value: null };
+
+        return { context, texture, mesh, lastKey: null };
     }
 
-    #updateReadouts() {
-        this.#updateReadout(this.frequencyReadout, this.frequency, `${this.frequency} Hz`);
-        this.#updateReadout(this.decibelReadout, this.soundPressureLevel, `${this.soundPressureLevel.toFixed(1)} dB`);
+    // Evaluates the current qualitative glass behavior for the glass response display
+    #getGlassResponseStatus() {
+        if (this.glassBroken) {
+            return {
+                label: "SHATTERED",
+                detail: "BARRIER BROKEN",
+                color: "#55ff99",
+            };
+        }
+        if (!this.playing) {
+            return {
+                label: "IDLE",
+                detail: "AWAITING PULSE",
+                color: "#88b8d0",
+            };
+        }
+
+        const freqDiff = Math.abs(this.frequency - GLASS_FREQUENCY);
+        const dbDiff = Math.abs(this.soundPressureLevel - TARGET_DB);
+        const inFractureFreq = freqDiff <= FREQUENCY_TOLERANCE_HZ;
+        const inFractureDb = dbDiff <= AMPLITUDE_TOLERANCE_DB;
+        const inVibrationFreq = freqDiff <= VIBRATION_TOLERANCE_HZ;
+        const inVibrationDb = dbDiff <= VIBRATION_TOLERANCE_DB;
+
+        if (inFractureFreq && inFractureDb) {
+            return {
+                label: "CRITICAL",
+                detail: "RESONANCE LOCK",
+                color: "#ff5566",
+            };
+        }
+        if (inVibrationFreq && inVibrationDb) {
+            return {
+                label: "VIBRATING",
+                detail: "NEAR RESONANCE",
+                color: "#ffc66d",
+            };
+        }
+        if (inVibrationFreq) {
+            return {
+                label: "WEAK HUM",
+                detail: "LITTLE RESONANCE",
+                color: "#55e6ff",
+            };
+        }
+        if (inVibrationDb) {
+            return {
+                label: "DAMPENED",
+                detail: "LITTLE RESONANCE",
+                color: "#55e6ff",
+            };
+        }
+        return {
+            label: "MINIMAL",
+            detail: "NO RESONANCE",
+            color: "#88b8d0",
+        };
     }
 
-    #updateReadout(readout, value, text) {
-        if (readout.value === value) return;
-        readout.value = value;
-        const { context } = readout;
+    // Redraws either back-wall analyzer screen only when its displayed state changes
+    #updateAnalyzers() {
+        if (this.outputAnalyzer) {
+            const hzText = `${this.frequency} Hz`;
+            const dbText = `${this.soundPressureLevel.toFixed(1)} dB`;
+            const outputKey = `${hzText}|${dbText}`;
+            if (this.outputAnalyzer.lastKey !== outputKey) {
+                this.outputAnalyzer.lastKey = outputKey;
+                this.#drawOutputAnalyzer(this.outputAnalyzer.context, hzText, dbText);
+                this.outputAnalyzer.texture.needsUpdate = true;
+            }
+        }
+
+        if (this.glassAnalyzer) {
+            const status = this.#getGlassResponseStatus();
+            const strainPct = this.glassBroken ? 100 : Math.min(100, Math.round(this.glassStrain * 100));
+            const glassKey = `${status.label}|${status.detail}|${strainPct}`;
+            if (this.glassAnalyzer.lastKey !== glassKey) {
+                this.glassAnalyzer.lastKey = glassKey;
+                this.#drawGlassAnalyzer(this.glassAnalyzer.context, status, strainPct);
+                this.glassAnalyzer.texture.needsUpdate = true;
+            }
+        }
+    }
+
+    #drawScreenFrame(context, title) {
+        const { width, height } = context.canvas;
         context.fillStyle = "#06101a";
-        context.fillRect(0, 0, 512, 128);
-        context.fillStyle = readout.color;
-        context.font = "bold 72px monospace";
+        context.fillRect(0, 0, width, height);
+
+        context.strokeStyle = "rgba(110, 180, 210, 0.35)";
+        context.lineWidth = 4;
+        context.strokeRect(8, 8, width - 16, height - 16);
+
+        context.fillStyle = "#9ec5d8";
+        context.font = "bold 48px monospace";
         context.textAlign = "center";
         context.textBaseline = "middle";
-        context.fillText(text, 256, 64);
-        readout.texture.needsUpdate = true;
+        context.fillText(title, width / 2, 42);
+
+        context.strokeStyle = "rgba(110, 180, 210, 0.25)";
+        context.lineWidth = 2;
+        context.beginPath();
+        context.moveTo(24, 72);
+        context.lineTo(width - 24, 72);
+        context.stroke();
+    }
+
+    // Renders current Hz and dB readouts on the signal output analyzer
+    #drawOutputAnalyzer(context, hzText, dbText) {
+        const { width } = context.canvas;
+        context.font = "bold 66px monospace";
+        this.#drawScreenFrame(context, "SIGNAL OUTPUT");
+
+        context.textAlign = "center";
+        context.textBaseline = "middle";
+
+        context.fillStyle = "#ffc66d";
+        context.font = "bold 66px monospace";
+        context.fillText(hzText, width / 2, 162);
+
+        context.strokeStyle = "rgba(110, 180, 210, 0.2)";
+        context.lineWidth = 2;
+        context.beginPath();
+        context.moveTo(36, 214);
+        context.lineTo(width - 36, 214);
+        context.stroke();
+
+        context.fillStyle = "#55e6ff";
+        context.font = "bold 66px monospace";
+        context.fillText(dbText, width / 2, 304);
+    }
+
+    // Renders the glass reaction state and strain bar on the glass response analyzer
+    #drawGlassAnalyzer(context, status, strainPct) {
+        const { width } = context.canvas;
+        this.#drawScreenFrame(context, "GLASS RESPONSE");
+
+        context.textAlign = "center";
+        context.textBaseline = "middle";
+        context.fillStyle = status.color;
+        context.font = "bold 72px monospace";
+        context.fillText(status.label, width / 2, 152);
+
+        context.fillStyle = "#cde6f5";
+        context.font = "bold 42px monospace";
+        context.fillText(status.detail, width / 2, 214);
+
+        const barX = 40;
+        const barY = 284;
+        const barW = width - 80;
+        const barH = 34;
+
+        context.font = "bold 22px monospace";
+        context.fillStyle = "#88b8d0";
+        context.textAlign = "left";
+        context.fillText("STRAIN", barX, 262);
+        context.textAlign = "right";
+        context.fillText(`${strainPct}%`, barX + barW, 262);
+
+        context.fillStyle = "#0d2233";
+        context.fillRect(barX, barY, barW, barH);
+        context.fillStyle = status.color;
+        context.fillRect(barX, barY, (barW * strainPct) / 100, barH);
+        context.strokeStyle = "rgba(110, 180, 210, 0.35)";
+        context.lineWidth = 2;
+        context.strokeRect(barX, barY, barW, barH);
     }
 
     #plane(w, h, pos, rotY = 0, rotX = 0, type = "wall") {
@@ -382,88 +490,6 @@ class ResonanceLab extends BaseRoom {
         mesh.rotation.set(rotX, rotY, 0);
         mesh.userData.physics = { mass: 0, restitution: 0 };
         this.scene.add(mesh);
-    }
-
-    #addAnalyzerWire(points, color) {
-        const path = new THREE.CatmullRomCurve3(
-            points.map(([x, y, z]) => v(x, y, z)),
-        );
-        const wire = new THREE.Mesh(
-            new THREE.TubeGeometry(path, 72, 0.025, 8, false),
-            new THREE.MeshStandardMaterial({
-                color,
-                metalness: 0.2,
-                roughness: 0.55,
-            }),
-        );
-        this.scene.add(wire);
-    }
-
-    // Builds an oscilloscope screen mesh and stores its canvas context for live waveform updates
-    #addWaveDisplay(x, color, label, amplitude, cycles) {
-        const canvas = document.createElement("canvas");
-        canvas.width = canvas.height = 512;
-        const context = canvas.getContext("2d");
-        if (!context) throw new Error("Unable to create a waveform display.");
-
-        this.#drawWaveDisplay(context, color, label, amplitude, cycles);
-
-        const texture = new THREE.CanvasTexture(canvas);
-        texture.colorSpace = THREE.SRGBColorSpace;
-        this.waveDisplays.push({ context, texture, color, label });
-        const screen = new THREE.Mesh(
-            new THREE.PlaneGeometry(2.8, 2),
-            new THREE.MeshBasicMaterial({ map: texture, toneMapped: false }),
-        );
-        screen.position.set(x, 2, BACK_Z + 0.01);
-        screen.name = x < 0 ? "amplitude-analyzer" : "frequency-analyzer";
-        this.scene.add(screen);
-    }
-
-    // Renders the labeled header, grid lines, and animated sine wave onto an analyzer screen
-    #drawWaveDisplay(context, color, label, amplitude, cycles) {
-        const canvas = context.canvas;
-        context.fillStyle = "#06101a";
-        context.fillRect(0, 0, canvas.width, canvas.height);
-        context.fillStyle = color;
-        context.font = "bold 80px monospace";
-        context.fillText(label, 10, 80);
-        context.font = "bold 24px monospace";
-
-        const left = 32,
-            right = 480,
-            top = 225,
-            bottom = 468;
-        context.strokeStyle = "rgba(110, 180, 210, 0.2)";
-        context.lineWidth = 1;
-        for (let gridX = left; gridX <= right; gridX += 56) {
-            context.beginPath();
-            context.moveTo(gridX, top);
-            context.lineTo(gridX, bottom);
-            context.stroke();
-        }
-        for (let gridY = top; gridY <= bottom; gridY += 52) {
-            context.beginPath();
-            context.moveTo(left, gridY);
-            context.lineTo(right, gridY);
-            context.stroke();
-        }
-
-        context.beginPath();
-        for (let i = 0; i <= 160; i++) {
-            const progress = i / 160;
-            const px = left + progress * (right - left);
-            const py =
-                (top + bottom) / 2 - Math.sin(progress * Math.PI * 2 * cycles) * amplitude;
-            if (i === 0) context.moveTo(px, py);
-            else context.lineTo(px, py);
-        }
-        context.strokeStyle = color;
-        context.lineWidth = 5;
-        context.shadowColor = color;
-        context.shadowBlur = 12;
-        context.stroke();
-        context.shadowBlur = 0;
     }
 
     setUpPlayers() {
@@ -779,9 +805,6 @@ class ResonanceLab extends BaseRoom {
 
         if (elapsedTime - this.roomStartTime < this.roomTimeLimitSec) return null;
 
-        console.log(this.roomTimeLimitSec);
-        console.log(elapsedTime - this.roomStartTime);
-
         this.timedOut = true;
         this.playing = false;
         this.playEndTime = 0;
@@ -911,7 +934,7 @@ class ResonanceLab extends BaseRoom {
         }
     }
 
-    // Updates room timer, station controls, playback pulse, glass strain, exit door, readouts, and analyzer displays each frame
+    // Updates room timer, station controls, playback pulse, glass strain, exit door, and analyzer displays each frame
     animate(elapsedTime, deltaTime, inputs) {
         this.currentTime = elapsedTime;
         if (this.roomStartTime === null) this.roomStartTime = elapsedTime;
@@ -922,7 +945,7 @@ class ResonanceLab extends BaseRoom {
         this.#updateStationControls(deltaTime, inputs);
         const cycleEnded = this.#updatePlayback(elapsedTime);
         this.#updateGlass(elapsedTime, deltaTime, cycleEnded);
-        this.#updateReadouts();
+        this.#updateAnalyzers();
 
         if (this.exitDoor) {
             if (this.exitDoor.open) {
@@ -960,21 +983,6 @@ class ResonanceLab extends BaseRoom {
                     this.glassShards.removeFromParent();
                     this.glassShards = null;
                 }
-            }
-        }
-
-        const reading = `${this.frequency}:${this.waterLevel}`;
-        if (this.lastReading !== reading) {
-            this.lastReading = reading;
-            for (const [index, display] of this.waveDisplays.entries()) {
-                this.#drawWaveDisplay(
-                    display.context,
-                    display.color,
-                    display.label,
-                    index === 0 ? this.waterLevel * 100 : 75,
-                    index === 0 ? 4 : this.frequency * 0.01,
-                );
-                display.texture.needsUpdate = true;
             }
         }
 
