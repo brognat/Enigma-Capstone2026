@@ -6,6 +6,7 @@ import { addOutdoorBackWall } from "./OutdoorBackWall.js";
 import { addOutdoorForest } from "./OutdoorForest.js";
 import UfoEscape from "./UfoEscape.js";
 import { assetLoader } from "../game/core/AssetLoader.js";
+import { logger } from "../website/Logger.js";
 
 const ROOM_W = 36;
 const TERRAIN_W = 160;
@@ -24,7 +25,7 @@ const WORKBENCH_Z = BACK_Z + 1.2;
 const RAFT_SIZE = 2.7;
 const RAFT_CELL_STEP = 0.9;
 const DOCK1_RAFT_POS = new THREE.Vector3(-16.3, 0.16, -6.55);
-const DOCK1_END_RAFT_POS = new THREE.Vector3(16.3, 0.16, -4.4);
+const DOCK1_END_RAFT_POS = new THREE.Vector3(16.3, 0.16, -4.8);
 const DOCK2_START_RAFT_POS = new THREE.Vector3(16.3, 0.16, 4.4);
 const ROLLER_LANE_X = 16.3;
 const ROLLER_SLOT_Z = [-1.85, -1.11, -0.37, 0.37, 1.11, 1.85];
@@ -92,6 +93,7 @@ class RiverCrossing extends BaseRoom {
       streamIndex: 0, // 0 = upper (River 1), 1 = lower (River 2)
       group: null,
       cellHighlights: null,
+      wakeMeshes: [],
       pos: DOCK1_RAFT_POS.clone(),
       vel: new THREE.Vector3(),
       tilt: new THREE.Vector2(),
@@ -125,6 +127,17 @@ class RiverCrossing extends BaseRoom {
       window.addEventListener("keyup", this._onKeyUp);
       window.addEventListener("blur", this._onWindowBlur);
     }
+  }
+
+  // Detaches window keyboard listeners when the room is destroyed or unloaded
+  dispose() {
+    if (typeof window !== "undefined") {
+      if (this._onKeyDown) window.removeEventListener("keydown", this._onKeyDown);
+      if (this._onKeyUp) window.removeEventListener("keyup", this._onKeyUp);
+      if (this._onWindowBlur) window.removeEventListener("blur", this._onWindowBlur);
+    }
+    this.keysDown.clear();
+    super.dispose?.();
   }
 
   // Configures the optional room time limit in minutes (-1 disables the timer)
@@ -287,14 +300,14 @@ class RiverCrossing extends BaseRoom {
     return mesh;
   }
 
-  // Builds a large, high-contrast timber-mounted signboard behind each north-bank material pile
-  #createMaterialSign(label, x, z) {
+  // Draws a crisp dark signboard texture with gold trim and centered bold text
+  #createSignTexture(label, width = 768, height = 240, fontSize = 92) {
     const canvas = document.createElement("canvas");
-    canvas.width = 768;
-    canvas.height = 240;
+    canvas.width = width;
+    canvas.height = height;
     const context = canvas.getContext("2d");
     if (!context) {
-      throw new Error("Unable to create a material sign texture.");
+      throw new Error("Unable to create a sign texture.");
     }
 
     context.fillStyle = "#182321";
@@ -303,7 +316,7 @@ class RiverCrossing extends BaseRoom {
     context.lineWidth = 14;
     context.strokeRect(10, 10, canvas.width - 20, canvas.height - 20);
 
-    context.font = "bold 92px sans-serif";
+    context.font = `bold ${fontSize}px sans-serif`;
     context.fillStyle = "#f4f1ea";
     context.textAlign = "center";
     context.textBaseline = "middle";
@@ -311,6 +324,12 @@ class RiverCrossing extends BaseRoom {
 
     const texture = new THREE.CanvasTexture(canvas);
     texture.colorSpace = THREE.SRGBColorSpace;
+    return { canvas, context, texture, width, height, fontSize };
+  }
+
+  // Builds a large, high-contrast timber-mounted signboard behind each north-bank material pile
+  #createMaterialSign(label, x, z) {
+    const { texture } = this.#createSignTexture(label);
 
     const timber = new THREE.MeshStandardMaterial({ color: 0x684329, roughness: 0.95 });
     const signGroup = new THREE.Group();
@@ -836,25 +855,7 @@ class RiverCrossing extends BaseRoom {
     logEntry.mesh.position.set(0, 0.16, 0.52);
     logEntry.mesh.rotation.set(0, 0, Math.PI / 2);
     player.mesh.add(logEntry.mesh);
-    return true;
-  }
-
-  // Drops a carried log onto the middle island at the player's current position
-  #dropIslandLog(playerName) {
-    const player = playerName === "player1" ? this.player1 : this.player2;
-    const logEntry = this.heldLogs[playerName];
-    if (!player || !logEntry || !this.logsGroup) return false;
-
-    const dropX = THREE.MathUtils.clamp(player.mesh.position.x, -14.5, 14.5);
-    const dropZ = THREE.MathUtils.clamp(player.mesh.position.z, -2.1, 2.1);
-
-    this.heldLogs[playerName] = null;
-    logEntry.state = "scattered";
-    logEntry.heldBy = null;
-    logEntry.mesh.position.set(dropX, 0.18, dropZ);
-    logEntry.mesh.rotation.copy(logEntry.homeRot);
-    logEntry.sensor.position.set(dropX, 0.7, dropZ);
-    this.logsGroup.add(logEntry.mesh);
+    logger.logAction(`log_pickup_${logEntry.index}`, playerName);
     return true;
   }
 
@@ -877,6 +878,7 @@ class RiverCrossing extends BaseRoom {
     this.logsGroup.add(logEntry.mesh);
 
     this.portageState.logsPlaced += 1;
+    logger.logAction(`log_place_roller_${this.portageState.logsPlaced}_of_6`, playerName);
 
     if (
       this.portageState.logsPlaced >= ROLLER_SLOT_Z.length &&
@@ -894,8 +896,8 @@ class RiverCrossing extends BaseRoom {
     this.portageState.rolling = true;
     this.portageState.progress = 0;
     this.raftState.phase = "portaging";
+    logger.logAction("raft_portage_started");
 
-    // Nudge any players standing directly inside the roller lane to the west side so they don't clip
     for (const [offsetIndex, player] of [this.player1, this.player2].entries()) {
       if (!player) continue;
       if (player.mesh.position.x > 14.4 && Math.abs(player.mesh.position.z) < 3.4) {
@@ -951,6 +953,7 @@ class RiverCrossing extends BaseRoom {
       this.raftState.streamIndex = 1;
       this.raftState.pos.copy(DOCK2_START_RAFT_POS);
       this.raftState.group.position.copy(DOCK2_START_RAFT_POS);
+      logger.logAction("raft_portage_completed");
     }
   }
 
@@ -1008,7 +1011,7 @@ class RiverCrossing extends BaseRoom {
   }
 
   // Places the ruby artifact onto the south-bank destination pedestal and triggers the UFO escape
-  #deliverArtifactToDestination() {
+  #deliverArtifactToDestination(playerName = "player1") {
     const jewel = this.sourceGemLamp?.jewel;
     const dest = this.destinationPedestal;
     if (!jewel || !dest) return false;
@@ -1027,6 +1030,9 @@ class RiverCrossing extends BaseRoom {
     dest.light.intensity = 2.5;
 
     this.completed = true;
+    logger.logAction("artifact_delivered", playerName);
+    logger.logAction("room_solved");
+    logger.endSession();
     this.startEscape();
     return true;
   }
@@ -1064,15 +1070,15 @@ class RiverCrossing extends BaseRoom {
     return dx <= 1.35 && dz <= 0.95;
   }
 
-  // Counts how many players are currently at the active dock (standing on the dock or already boarded)
+  // Counts how many players are currently at the active dock ready to board (already boarded or empty-handed on dock)
   #getDockPresence(dockSlug) {
     const p1Ready = Boolean(
       this.raftState.boarded.player1 ||
-      this.#isPlayerAtDock(this.player1, dockSlug),
+      (this.#hasEmptyHands("player1") && this.#isPlayerAtDock(this.player1, dockSlug)),
     );
     const p2Ready = Boolean(
       this.raftState.boarded.player2 ||
-      this.#isPlayerAtDock(this.player2, dockSlug),
+      (this.#hasEmptyHands("player2") && this.#isPlayerAtDock(this.player2, dockSlug)),
     );
     return {
       p1Ready,
@@ -1153,7 +1159,16 @@ class RiverCrossing extends BaseRoom {
     }
   }
 
-  // Builds the 2.7 x 2.7 3D raft mesh with flotation underside, base deck, 3x3 grid lines, and cell highlight pads
+  // Computes the raft's physical resting waterline height from installed material buoyancy vs. weight
+  #getRaftDraftY() {
+    const floatStats = MATERIAL_STATS[this.raftState.flotation] ?? MATERIAL_STATS.planks;
+    const baseStats = MATERIAL_STATS[this.raftState.base] ?? MATERIAL_STATS.planks;
+    const netBuoyancy = floatStats.buoyancy - baseStats.weight * 0.45;
+    const draftOffset = THREE.MathUtils.clamp((netBuoyancy - 0.85) * 0.05, -0.08, 0.05);
+    return DOCK1_RAFT_POS.y + draftOffset;
+  }
+
+  // Builds the 2.7 x 2.7 3D raft mesh with flotation underside, base deck, 3x3 grid lines, pads, and wake strips
   #buildRaftMesh(flotationKey, baseKey) {
     const raft = new THREE.Group();
     raft.name = "assembled-raft";
@@ -1256,12 +1271,53 @@ class RiverCrossing extends BaseRoom {
       }
     }
 
+    // Subtle whitewater wake strips trailing behind the raft during river crossings
+    const wakeMeshes = [];
+    for (const zOffset of [-0.95, 0, 0.95]) {
+      const wake = new THREE.Mesh(
+        new THREE.PlaneGeometry(0.95, 0.18),
+        new THREE.MeshBasicMaterial({
+          color: 0xdff5ff,
+          transparent: true,
+          opacity: 0.35,
+          depthWrite: false,
+        }),
+      );
+      wake.rotation.x = -Math.PI / 2;
+      wake.position.set(-1.65, -0.05, zOffset);
+      wake.visible = false;
+      raft.add(wake);
+      wakeMeshes.push(wake);
+    }
+
     this.raftState.cellHighlights = cellHighlights;
+    this.raftState.wakeMeshes = wakeMeshes;
     return raft;
   }
 
+  // Updates the whitewater wake strips behind the raft while crossing a river
+  #updateRaftWake() {
+    const wakes = this.raftState.wakeMeshes;
+    if (!wakes || wakes.length === 0) return;
+
+    const isCrossing = this.raftState.phase === "crossing" && this.raftState.sinkProgress <= 0;
+    const vx = this.raftState.vel.x;
+    const trailDir = vx >= 0 ? -1 : 1;
+    const speedRatio = THREE.MathUtils.clamp(Math.abs(vx) / 2.2, 0.3, 1.3);
+
+    for (let i = 0; i < wakes.length; i++) {
+      const wake = wakes[i];
+      wake.visible = isCrossing;
+      if (!isCrossing) continue;
+      const pulse = 0.85 + 0.25 * Math.sin(this.waterElapsed * 7 + i * 2.1);
+      wake.position.x = trailDir * (1.45 + 0.22 * pulse);
+      wake.scale.x = speedRatio * pulse;
+      wake.material.opacity = 0.28 * speedRatio;
+    }
+  }
+
   // Spawns, live-updates, or removes the raft at Dock 1 while preserving any artifact already placed aboard
-  #syncRaftWithWorkbench() {
+  #syncRaftWithWorkbench(builderPlayerName = null) {
     if (this.raftState.phase !== "unbuilt" && this.raftState.dockSlug !== "dock-river1-start") {
       return;
     }
@@ -1276,6 +1332,7 @@ class RiverCrossing extends BaseRoom {
       this.scene.remove(this.raftState.group);
       this.raftState.group = null;
       this.raftState.cellHighlights = null;
+      this.raftState.wakeMeshes = [];
     }
 
     if (!flotation && !base) {
@@ -1291,19 +1348,24 @@ class RiverCrossing extends BaseRoom {
       return;
     }
 
+    this.raftState.flotation = flotation;
+    this.raftState.base = base;
+
     const raftGroup = this.#buildRaftMesh(flotation, base);
-    this.raftState.pos.copy(DOCK1_RAFT_POS);
+    this.raftState.pos.set(DOCK1_RAFT_POS.x, this.#getRaftDraftY(), DOCK1_RAFT_POS.z);
     raftGroup.position.copy(this.raftState.pos);
     this.scene.add(raftGroup);
 
     this.raftState.hasParts = true;
     this.raftState.built = Boolean(flotation && base);
     this.raftState.phase = "docked";
-    this.raftState.flotation = flotation;
-    this.raftState.base = base;
     this.raftState.dockSlug = "dock-river1-start";
     this.raftState.streamIndex = 0;
     this.raftState.group = raftGroup;
+
+    if (flotation && base) {
+      logger.logAction(`raft_built_${flotation}_${base}`, builderPlayerName || "player1");
+    }
 
     if (hadArtifactOnRaft && savedCell) {
       this.#placeArtifactOnRaft(savedCell, false);
@@ -1365,7 +1427,6 @@ class RiverCrossing extends BaseRoom {
     if (!this.raftState.built || !this.raftState.dockSlug) return;
     const dockSlug = this.raftState.dockSlug;
 
-    // On the south bank after River 2, highlight the gem's cell in gold so players know they can pick it up
     if (this.raftState.phase === "south-bank" && this.artifactState.onRaft && this.artifactState.cell) {
       for (const [playerName, player] of [["player1", this.player1], ["player2", this.player2]]) {
         if (player && this.#hasEmptyHands(playerName) && this.#isPlayerAtDock(player, dockSlug)) {
@@ -1439,6 +1500,10 @@ class RiverCrossing extends BaseRoom {
     if (!cell) return false;
 
     this.raftState.boarded[playerName] = { row: cell.row, col: cell.col };
+    logger.logAction(
+      `raft_board_${this.raftState.dockSlug}_r${cell.row}_c${cell.col}`,
+      playerName,
+    );
     this.#syncBoardedPlayerPositions();
 
     if (this.raftState.boarded.player1 && this.raftState.boarded.player2) {
@@ -1457,6 +1522,7 @@ class RiverCrossing extends BaseRoom {
     const sideOffset = playerName === "player1" ? -0.65 : 0.65;
     const bankZ = dock.z + dock.bank * 1.15;
     this.#teleportPlayer(player, dock.x + sideOffset, 0.7, bankZ);
+    logger.logAction(`raft_disembark_${dockSlug}`, playerName);
   }
 
   // Launches the raft into the active river stream when both players and the artifact are aboard
@@ -1465,6 +1531,11 @@ class RiverCrossing extends BaseRoom {
     this.raftState.vel.set(0, 0, 0);
     this.raftState.tilt.set(0, 0);
     this.raftState.sinkProgress = 0;
+
+    const riverNum = this.raftState.streamIndex === 0 ? 1 : 2;
+    logger.logAction(
+      `raft_launch_river${riverNum}_${this.raftState.flotation}_${this.raftState.base}`,
+    );
 
     const isUpper = this.raftState.streamIndex === 0;
     const streamZ = isUpper ? -STREAM_Z : STREAM_Z;
@@ -1517,6 +1588,7 @@ class RiverCrossing extends BaseRoom {
           cell.col = targetCol;
           cell.row = targetRow;
           this.raftState.stepCooldown[playerName] = 0.2;
+          logger.logAction(`raft_shift_r${cell.row}_c${cell.col}`, playerName);
         }
       }
     }
@@ -1547,15 +1619,16 @@ class RiverCrossing extends BaseRoom {
 
     const floatStats = MATERIAL_STATS[this.raftState.flotation] ?? MATERIAL_STATS.planks;
     const baseStats = MATERIAL_STATS[this.raftState.base] ?? MATERIAL_STATS.planks;
+    const draftY = this.#getRaftDraftY();
 
     const netBuoyancy = floatStats.buoyancy - baseStats.weight * 0.45;
     if (netBuoyancy < 0.25) {
       this.raftState.sinkProgress += dt * 1.4;
-      this.raftState.pos.y = DOCK1_RAFT_POS.y - this.raftState.sinkProgress * 0.95;
+      this.raftState.pos.y = draftY - this.raftState.sinkProgress * 0.95;
       raftGroup.position.copy(this.raftState.pos);
       this.#syncBoardedPlayerPositions();
       if (this.raftState.sinkProgress >= 1) {
-        this.#resetFailedCrossing();
+        this.#resetFailedCrossing("low_buoyancy");
       }
       return;
     }
@@ -1578,13 +1651,13 @@ class RiverCrossing extends BaseRoom {
     const tipMagnitude = Math.hypot(weightX, weightZ);
     if (tipMagnitude > stability * 2.55) {
       this.raftState.sinkProgress += dt * 1.6;
-      this.raftState.pos.y = DOCK1_RAFT_POS.y - this.raftState.sinkProgress * 0.9;
+      this.raftState.pos.y = draftY - this.raftState.sinkProgress * 0.9;
       raftGroup.rotation.z = THREE.MathUtils.lerp(raftGroup.rotation.z, -Math.sign(weightX || 1) * 0.55, dt * 6);
       raftGroup.rotation.x = THREE.MathUtils.lerp(raftGroup.rotation.x, Math.sign(weightZ || 1) * 0.55, dt * 6);
       raftGroup.position.copy(this.raftState.pos);
       this.#syncBoardedPlayerPositions();
       if (this.raftState.sinkProgress >= 1) {
-        this.#resetFailedCrossing();
+        this.#resetFailedCrossing("capsized");
       }
       return;
     }
@@ -1607,7 +1680,7 @@ class RiverCrossing extends BaseRoom {
 
     this.raftState.pos.x += this.raftState.vel.x * dt;
     this.raftState.pos.z += this.raftState.vel.z * dt;
-    this.raftState.pos.y = DOCK1_RAFT_POS.y + 0.03 * Math.sin(this.waterElapsed * 2.6);
+    this.raftState.pos.y = draftY + 0.03 * Math.sin(this.waterElapsed * 2.6);
 
     const minStreamZ = stream.z - STREAM_D / 2 + RAFT_SIZE / 2 - 0.15;
     const maxStreamZ = stream.z + STREAM_D / 2 - RAFT_SIZE / 2 + 0.15;
@@ -1628,21 +1701,24 @@ class RiverCrossing extends BaseRoom {
     }
 
     if (Math.abs(this.raftState.pos.x) > ROOM_W / 2 - 0.6) {
-      this.#resetFailedCrossing();
+      this.#resetFailedCrossing("missed_dock");
     }
   }
 
-  // Docks the raft on the far shore, disembarks both players, and triggers portage if all 6 logs are ready
+  // Docks the raft flush against the far shore, disembarks players, and triggers portage if all 6 logs are ready
   #arriveAtDestinationDock(endDockSlug) {
     const endDock = this.docks[endDockSlug];
     if (!endDock || !this.raftState.group) return;
 
+    logger.logAction(`raft_arrived_${endDockSlug}`);
+
     this.#restoreStreamBlocker(this.raftState.streamIndex);
 
+    const draftY = this.#getRaftDraftY();
     this.raftState.phase = this.raftState.streamIndex === 0 ? "middle-island" : "south-bank";
     this.raftState.dockSlug = endDockSlug;
     this.raftState.vel.set(0, 0, 0);
-    this.raftState.pos.set(endDock.x, DOCK1_RAFT_POS.y, endDock.z - 1.55);
+    this.raftState.pos.set(endDock.x, draftY, endDock.z - 1.95);
     this.raftState.group.position.copy(this.raftState.pos);
     this.raftState.group.rotation.set(0, 0, 0);
 
@@ -1659,9 +1735,13 @@ class RiverCrossing extends BaseRoom {
   }
 
   // Resets the raft back to its departure dock and returns players safely after a capsize or miss
-  #resetFailedCrossing() {
+  #resetFailedCrossing(reason = "missed_dock") {
+    const riverNum = this.raftState.streamIndex === 0 ? 1 : 2;
+    logger.logAction(`raft_failed_river${riverNum}_${reason}`);
+
     this.#restoreStreamBlocker(this.raftState.streamIndex);
 
+    const draftY = this.#getRaftDraftY();
     this.raftState.boarded.player1 = null;
     this.raftState.boarded.player2 = null;
     this.raftState.vel.set(0, 0, 0);
@@ -1672,21 +1752,20 @@ class RiverCrossing extends BaseRoom {
       this.#returnArtifactToPedestal();
       this.raftState.phase = "docked";
       this.raftState.dockSlug = "dock-river1-start";
-      this.raftState.pos.copy(DOCK1_RAFT_POS);
+      this.raftState.pos.set(DOCK1_RAFT_POS.x, draftY, DOCK1_RAFT_POS.z);
       if (this.raftState.group) {
-        this.raftState.group.position.copy(DOCK1_RAFT_POS);
+        this.raftState.group.position.copy(this.raftState.pos);
         this.raftState.group.rotation.set(0, 0, 0);
       }
       this.#teleportPlayer(this.player1, -5, 0.7, -10);
       this.#teleportPlayer(this.player2, 5, 0.7, -10);
     } else {
-      // Keep the artifact on the raft at dock-river2-start so players don't have to re-cross River 1
       this.#placeArtifactOnRaft({ row: 0, col: 0 }, true);
       this.raftState.phase = "docked";
       this.raftState.dockSlug = "dock-river2-start";
-      this.raftState.pos.copy(DOCK2_START_RAFT_POS);
+      this.raftState.pos.set(DOCK2_START_RAFT_POS.x, draftY, DOCK2_START_RAFT_POS.z);
       if (this.raftState.group) {
-        this.raftState.group.position.copy(DOCK2_START_RAFT_POS);
+        this.raftState.group.position.copy(this.raftState.pos);
         this.raftState.group.rotation.set(0, 0, 0);
       }
       this.#teleportPlayer(this.player1, 15.6, 0.7, 1.5);
@@ -1860,7 +1939,7 @@ class RiverCrossing extends BaseRoom {
 
     // 1. South-bank destination pedestal: deliver ruby artifact and trigger UFO escape
     if (inRange.includes("destination-pedestal") && this.artifactState.holder === playerName) {
-      this.#deliverArtifactToDestination();
+      this.#deliverArtifactToDestination(playerName);
       return null;
     }
 
@@ -1873,15 +1952,14 @@ class RiverCrossing extends BaseRoom {
       this.#hasEmptyHands(playerName)
     ) {
       this.#attachArtifactToPlayer(playerName);
+      logger.logAction("artifact_pickup_south_dock", playerName);
       return null;
     }
 
-    // 3. Middle-island log collection and east-side roller track placement
+    // 3. Middle-island log collection and east-side roller track placement (logs cannot be dropped outside the roller zone)
     if (this.heldLogs[playerName]) {
       if (inRange.includes("log-roller-zone")) {
         this.#placeLogInRollerTrack(playerName);
-      } else {
-        this.#dropIslandLog(playerName);
       }
       return null;
     }
@@ -1899,6 +1977,7 @@ class RiverCrossing extends BaseRoom {
     if (inRange.includes("jewel-pedestal")) {
       if (this.artifactState.holder === playerName) {
         this.#returnArtifactToPedestal();
+        logger.logAction("artifact_return_pedestal", playerName);
         return null;
       }
       if (
@@ -1908,14 +1987,15 @@ class RiverCrossing extends BaseRoom {
         this.#hasEmptyHands(playerName)
       ) {
         this.#attachArtifactToPlayer(playerName);
+        logger.logAction("artifact_pickup_pedestal", playerName);
         return null;
       }
     }
 
     // 5. Docked raft interaction (only while physically standing at the active dock):
     //    - Holding gem -> lock gem onto raft
-    //    - Gem on raft + 1 player at dock -> cycle gem through 3x3 cells, then pick up
-    //    - Gem on raft + 2 players at dock -> jump player on board
+    //    - Gem on raft + 1 ready player at dock -> cycle gem through 3x3 cells, then pick up
+    //    - Gem on raft + 2 ready players at dock -> jump player on board
     if (
       this.raftState.phase === "docked" &&
       this.raftState.built &&
@@ -1926,6 +2006,10 @@ class RiverCrossing extends BaseRoom {
         const targetCell = this.#findNearestFreeRaftCell(player);
         if (targetCell) {
           this.#placeArtifactOnRaft(targetCell, true);
+          logger.logAction(
+            `artifact_place_raft_r${targetCell.row}_c${targetCell.col}`,
+            playerName,
+          );
         }
         return null;
       }
@@ -1936,8 +2020,13 @@ class RiverCrossing extends BaseRoom {
           const nextAction = this.#getNextSoloGemAction();
           if (nextAction.type === "pickup") {
             this.#attachArtifactToPlayer(playerName);
+            logger.logAction("artifact_pickup_raft", playerName);
           } else if (nextAction.cell) {
             this.#placeArtifactOnRaft(nextAction.cell, false);
+            logger.logAction(
+              `artifact_move_raft_r${nextAction.cell.row}_c${nextAction.cell.col}`,
+              playerName,
+            );
           }
         } else if (dockPlayerCount >= 2) {
           this.#boardPlayerOntoRaft(playerName);
@@ -1951,7 +2040,16 @@ class RiverCrossing extends BaseRoom {
       for (const key of MATERIAL_KEYS) {
         if (inRange.includes(`material-${key}`)) {
           const currentlyHeld = this.heldMaterials[playerName];
-          this.#setPlayerHeldMaterial(playerName, currentlyHeld === key ? null : key);
+          if (currentlyHeld === key) {
+            this.#setPlayerHeldMaterial(playerName, null);
+            logger.logAction(`material_return_${key}`, playerName);
+          } else if (currentlyHeld) {
+            this.#setPlayerHeldMaterial(playerName, key);
+            logger.logAction(`material_swap_${currentlyHeld}_to_${key}`, playerName);
+          } else {
+            this.#setPlayerHeldMaterial(playerName, key);
+            logger.logAction(`material_pickup_${key}`, playerName);
+          }
           return null;
         }
       }
@@ -1968,9 +2066,18 @@ class RiverCrossing extends BaseRoom {
 
       if (held || existing) {
         this.workbenchState[wbTarget] = held ?? null;
-        this.#setPlayerHeldMaterial(playerName, existing);
+        this.#setPlayerHeldMaterial(playerName, held ? null : existing);
+
+        if (held && existing) {
+          logger.logAction(`workbench_swap_${wbTarget}_${existing}_to_${held}`, playerName);
+        } else if (held) {
+          logger.logAction(`workbench_place_${wbTarget}_${held}`, playerName);
+        } else if (existing) {
+          logger.logAction(`workbench_remove_${wbTarget}_${existing}`, playerName);
+        }
+
         this.#refreshWorkbenchMiniature();
-        this.#syncRaftWithWorkbench();
+        this.#syncRaftWithWorkbench(playerName);
         return null;
       }
     }
@@ -1978,7 +2085,7 @@ class RiverCrossing extends BaseRoom {
     return null;
   }
 
-  // Updates room timer, previews, raft bobbing/crossing/portage, boarded players, watermills, and river waves
+  // Updates room timer, previews, raft bobbing/crossing/portage, wake, boarded players, watermills, and waves
   animate(elapsedTime = 0, deltaTime = 0.016) {
     this.elapsedTime = elapsedTime;
 
@@ -2000,9 +2107,11 @@ class RiverCrossing extends BaseRoom {
       this.#updateRaftPortage(dt);
     } else if (this.raftState.hasParts && this.raftState.group) {
       this.#updateBoardedPlayers(dt);
-      this.raftState.pos.y = DOCK1_RAFT_POS.y + 0.03 * Math.sin(this.waterElapsed * 2.6);
+      this.raftState.pos.y = this.#getRaftDraftY() + 0.03 * Math.sin(this.waterElapsed * 2.6);
       this.raftState.group.position.copy(this.raftState.pos);
     }
+
+    this.#updateRaftWake();
 
     for (const { wheel, direction } of this.watermills) {
       wheel.rotation.z = direction * this.waterElapsed * 0.6;
