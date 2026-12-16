@@ -1,15 +1,11 @@
-// ============================================================================
-// TODO (Flask Integration): Update BASE_URL and ENDPOINTS to match the final
-// Flask server routes
-// ============================================================================
 const API_BASE = "/api";
 const MODE_ALIASES = { collaborative: "socratic" };
 
-
-async function postJson(path, body = {}) {
+async function postJson(path, body = {}, { keepalive = false } = {}) {
     const response = await fetch(`${API_BASE}${path}`, {
         method: "POST",
         headers: { "Content-Type": "application/json" },
+        keepalive,
         body: JSON.stringify(body),
     });
 
@@ -53,6 +49,11 @@ class Logger {
         this.sessionStartPromise = null;
     }
 
+    get aiMode() {
+        const savedMode = sessionStorage.getItem("aiMode") || "full";
+        return MODE_ALIASES[savedMode] || savedMode;
+    }
+
     setClock(fn) {
         if (typeof fn === "function") {
             this.clockFn = fn;
@@ -81,22 +82,22 @@ class Logger {
         return Number.isSafeInteger(id) ? id : readStoredId("user1Id");
     }
 
+    #clearSessionId() {
+        this.sessionId = null;
+        sessionStorage.removeItem("sessionId");
+    }
+
     async initSession() {
         if (this.sessionId !== null) {
             return this.sessionId;
         }
-    }
 
-    async logAction(actionName, player = "player1", roomName = this.currentRoom) {
         if (!this.sessionStartPromise) {
             this.sessionStartPromise = (async () => {
-                const savedMode = sessionStorage.getItem("aiMode") || "full";
-                const aiMode = MODE_ALIASES[savedMode] || savedMode;
-
                 const data = await postJson("/session/start", {
                     user1_id: readStoredId("user1Id"),
                     user2_id: readStoredId("user2Id"),
-                    ai_mode: aiMode,
+                    ai_mode: this.aiMode,
                 });
 
                 if (!Number.isSafeInteger(data.session_id)) {
@@ -123,22 +124,42 @@ class Logger {
         }
     }
 
+    async #postWithSessionRetry(path, buildBody, options = {}) {
+        let sessionId = await this.initSession();
+        if (!Number.isSafeInteger(sessionId)) return null;
+
+        try {
+            return await postJson(path, buildBody(sessionId), options);
+        } catch (error) {
+            // Recover once if Flask restarted and lost the cached session_id
+            if (/session/i.test(error.message)) {
+                this.#clearSessionId();
+                sessionId = await this.initSession();
+                if (Number.isSafeInteger(sessionId)) {
+                    return await postJson(path, buildBody(sessionId), options);
+                }
+            }
+            throw error;
+        }
+    }
+
     async logAction(
         player = "player1",
         actionName,
         roomName = this.currentRoom,
     ) {
-        const sessionId = await this.initSession();
-        if (sessionId === null) return null;
-
         try {
-            return await postJson("/log/action", {
-                session_id: sessionId,
-                user_id: this.#resolveUserId(player),
-                action_name: actionName,
-                room_name: roomName,
-                game_clock_time: this.getElapsedTime(),
-            });
+            return await this.#postWithSessionRetry(
+                "/log/action",
+                (sessionId) => ({
+                    session_id: sessionId,
+                    user_id: this.#resolveUserId(player),
+                    action_name: actionName,
+                    room_name: roomName,
+                    game_clock_time: this.getElapsedTime(),
+                }),
+                { keepalive: true },
+            );
         } catch (error) {
             console.error("[Logger] Could not log action:", error);
             return null;
@@ -151,17 +172,18 @@ class Logger {
         promptTime,
         responseTime = this.getElapsedTime(),
     ) {
-        const sessionId = await this.initSession();
-        if (sessionId === null) return null;
-
         try {
-            return await postJson("/log/prompt", {
-                session_id: sessionId,
-                user_prompt: userPrompt,
-                bot_response: botResponse,
-                prompt_time: promptTime,
-                response_time: responseTime,
-            });
+            return await this.#postWithSessionRetry(
+                "/log/prompt",
+                (sessionId) => ({
+                    session_id: sessionId,
+                    user_prompt: userPrompt,
+                    bot_response: botResponse,
+                    prompt_time: promptTime,
+                    response_time: responseTime,
+                }),
+                { keepalive: true },
+            );
         } catch (error) {
             console.error("[Logger] Could not log prompt:", error);
             return null;
@@ -172,9 +194,12 @@ class Logger {
         if (this.sessionId === null) return null;
 
         try {
-            const data = await postJson("/session/end");
-            this.sessionId = null;
-            sessionStorage.removeItem("sessionId");
+            const data = await postJson(
+                "/session/end",
+                { session_id: this.sessionId },
+                { keepalive: true },
+            );
+            this.#clearSessionId();
             return data;
         } catch (error) {
             console.error("[Logger] Could not end session:", error);
