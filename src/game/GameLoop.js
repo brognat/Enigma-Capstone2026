@@ -310,12 +310,12 @@ class GameLoop {
             // Interactions input (ignore key-hold repeats)
             if (!event.repeat) {
                 // Player 1
-                if (event.key === 'e') {
+                if (event.key === 'e' || event.key === 'E') {
                     this.interact(PLAYER_1, 0);
                 }
 
                 // Player 2
-                if (event.key === '/') {
+                if (event.key === 'm' || event.key === 'M') {
                     this.interact(PLAYER_2, 1);
                 }
             }
