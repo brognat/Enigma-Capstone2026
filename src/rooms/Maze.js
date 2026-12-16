@@ -11,6 +11,8 @@ const HALL_W = 4, HALL_H = 4, HALL_LEN = 8;
 const CELL = 2; // world size of one maze grid cell
 const BACK_Z = -ROOM_D / 2;
 const DOOR_COOP_WINDOW_SEC = 2; // seconds both players have to interact with the same door
+const DOOR_OPEN_DURATION_SEC = 5; // seconds an unlocked door remains open before closing and re-locking
+const REQUIRED_ROOMS = ["resonance", "demolition", "climate"]; // rooms that must be entered before the river door unlocks
 
 const v = (x, y, z) => new THREE.Vector3(x, y, z);
 
@@ -70,11 +72,12 @@ class Maze extends BaseRoom {
         // Four exits in the back wall ordered left-to-right; each hallway gets its own light color and target room.
         const gapW = (ROOM_W - 4 * HALL_W) / 5;
         const exits = [
-            { x: -ROOM_W / 2 + gapW + HALL_W / 2, color: 0xff3344, room: "climate", slug: "climate" },
-            { x: -ROOM_W / 2 + gapW * 2 + HALL_W * 1.5, color: 0xffc928, room: "demolition", slug: "demolition" },
-            { x: -ROOM_W / 2 + gapW * 3 + HALL_W * 2.5, color: 0x20d8ff, room: "resonance", slug: "resonance" },
-            { x: -ROOM_W / 2 + gapW * 4 + HALL_W * 3.5, color: 0xc13cff, room: "river", slug: "river" },
+            { x: -ROOM_W / 2 + gapW + HALL_W / 2, color: 0xff3344, slug: "resonance" },
+            { x: -ROOM_W / 2 + gapW * 2 + HALL_W * 1.5, color: 0xffc928, slug: "demolition" },
+            { x: -ROOM_W / 2 + gapW * 3 + HALL_W * 2.5, color: 0x20d8ff, slug: "climate" },
+            { x: -ROOM_W / 2 + gapW * 4 + HALL_W * 3.5, color: 0xc13cff, slug: "river" },
         ];
+
         // Back wall sections between the exits and along both sides.
         for (let i = 0; i <= exits.length; i++) {
             const gapX = -ROOM_W / 2 + gapW / 2 + i * (HALL_W + gapW);
@@ -85,14 +88,14 @@ class Maze extends BaseRoom {
         const hallMidZ = BACK_Z - HALL_LEN / 2;
         const hallBackZ = BACK_Z - HALL_LEN;
 
-        for (const { x, color, room } of exits) {
+        for (const { x, color, slug } of exits) {
             this.#plane(HALL_W, WALL_H - HALL_H, v(x, HALL_H + (WALL_H - HALL_H) / 2, BACK_Z));
             this.#plane(HALL_W, HALL_LEN, v(x, 0, hallMidZ), 0, -Math.PI / 2, false, this.createStoneMaterial(HALL_W, HALL_LEN, "floor"));
             this.#plane(HALL_LEN, HALL_H, v(x - HALL_W / 2, HALL_H / 2, hallMidZ), Math.PI / 2);
             this.#plane(HALL_LEN, HALL_H, v(x + HALL_W / 2, HALL_H / 2, hallMidZ), -Math.PI / 2);
             this.#plane(0.5, HALL_H, v(x - 1.75, HALL_H / 2, hallBackZ));
             this.#plane(0.5, HALL_H, v(x + 1.75, HALL_H / 2, hallBackZ));
-            const door = this.#addHallDoor(x, hallBackZ, room);
+            const door = this.#addHallDoor(x, hallBackZ, slug);
 
             const hallLight = new THREE.PointLight(color, 30, 20);
             hallLight.position.set(x, 3, BACK_Z - HALL_LEN + 2);
@@ -111,18 +114,41 @@ class Maze extends BaseRoom {
         this.scene.add(mesh);
     }
 
-    #addHallDoor(x, z, room) {
+    #addHallDoor(x, z, slug) {
         const doorWidth = 3;
         const doorHeight = HALL_H;
         const panel = addMazeStyleDoor(this.scene, {
             x, y: 0, z, width: doorWidth, height: doorHeight,
         });
-        const door = { x, z, room, panel, width: doorWidth, height: doorHeight, collider: null, open: false, completed: false };
+
+        // Backing mesh used by registerInteractable() for both interaction detection and solid collision while closed
+        const doorBacking = new THREE.Mesh(
+            new THREE.BoxGeometry(doorWidth, doorHeight, 0.4),
+            new THREE.MeshBasicMaterial({ visible: false })
+        );
+        doorBacking.position.set(x, doorHeight / 2, z);
+        this.scene.add(doorBacking);
+
+        // Side and rear guide colliders behind the doorway so players walking through stay inside the exit lane
+        const guideDepth = 5;
+        this.addStaticBoxCollider(0.3, doorHeight, guideDepth, v(x - doorWidth / 2 - 0.15, doorHeight / 2, z - (guideDepth / 2)));
+        this.addStaticBoxCollider(0.3, doorHeight, guideDepth, v(x + doorWidth / 2 + 0.15, doorHeight / 2, z - (guideDepth / 2)));
+        this.addStaticBoxCollider(doorWidth, doorHeight, 0.4, v(x, doorHeight / 2, z - guideDepth));
+
+        const door = {
+            x, z, slug, panel,
+            backing: doorBacking,
+            width: doorWidth,
+            height: doorHeight,
+            open: false,
+            openRemainingSec: 0,
+            completed: false,
+        };
         this.doors.push(door);
 
-        this.registerInteractable(panel.children[0], `door-${room}`);
-        this.doorMap.set(`door-${room}`, {
-            slug: room,
+        this.registerInteractable(doorBacking, `door-${slug}`);
+        this.doorMap.set(`door-${slug}`, {
+            slug,
             door,
             used: false,
             interactions: {
@@ -195,17 +221,44 @@ class Maze extends BaseRoom {
         this.initInteractables();
     }
 
-    #syncDoorCollider(door) {
-        if (!door.collider) return;
-        door.panel.updateWorldMatrix(true, false);
-        const center = new THREE.Vector3(door.width / 2, door.height / 2, 0)
-            .applyMatrix4(door.panel.matrixWorld);
-        const rotation = new THREE.Quaternion();
-        door.panel.getWorldQuaternion(rotation);
-        door.collider.setTranslation(center);
-        door.collider.setRotation(rotation);
-        this.physicsEngine.world.propagateModifiedBodyPositionsToColliders();
-        this.physicsEngine.world.updateSceneQueries();
+    // Determines whether a player has stepped across the doorway plane into the exit
+    #isPlayerPastDoor(player, door) {
+        if (!player?.mesh) return false;
+        const { x, z } = player.mesh.position;
+        return z <= door.z && Math.abs(x - door.x) <= HALL_W * 1.5;
+    }
+
+    // Checks whether the player's interaction sensor box overlaps the door backing collider
+    #isPlayerInDoorRange(player, door) {
+        if (!player?.mesh) return false;
+
+        // Player.zone includes the player's collider half-extents plus its sensor padding
+        const zoneHalf = player.zone?.halfExtents?.();
+        const doorHalf = door.backing?.userData?.collider?.halfExtents?.();
+
+        if (!zoneHalf) return false;
+
+        const { x, z } = player.mesh.position;
+        return (
+            Math.abs(x - door.x) <= doorHalf.x + zoneHalf.x &&
+            Math.abs(z - door.z) <= doorHalf.z + zoneHalf.z
+        );
+    }
+
+    // Keeps both the Three.js mesh and Rapier kinematic body aligned when repositioning a player
+    #movePlayerTo(player, x, z) {
+        if (!player?.mesh) return;
+        player.mesh.position.set(x, player.mesh.position.y, z);
+        if (player.body) {
+            player.body.setTranslation(player.mesh.position, true);
+            player.body.setNextKinematicTranslation(player.mesh.position);
+        }
+    }
+
+    // Keeps the river crossing door locked until all prerequisite challenge rooms have been entered
+    #isDoorLocked(slug) {
+        if (slug !== "river") return false;
+        return REQUIRED_ROOMS.some((reqSlug) => !this.doorMap.get(`door-${reqSlug}`)?.used);
     }
 
     interact(playerName, actionType) {
@@ -220,9 +273,14 @@ class Maze extends BaseRoom {
         if (!target || !this.doorMap.has(target)) return null;
 
         const doorState = this.doorMap.get(target);
-        if (doorState.used) return null;
 
         logger.logAction(playerName, `door_interact_${doorState.slug}`);
+
+        // Prevent unlocking while prerequisite rooms remain unvisited, logging the attempt silently
+        if (this.#isDoorLocked(doorState.slug)) return null;
+
+        // Ignore presses if this room was already entered or the door is currently swinging open
+        if (doorState.used || doorState.door.open) return null;
 
         const now = performance.now();
         doorState.interactions[playerName] = now;
@@ -230,29 +288,93 @@ class Maze extends BaseRoom {
         const { player1: p1Time, player2: p2Time } = doorState.interactions;
         const windowMs = DOOR_COOP_WINDOW_SEC * 1000;
 
+        // Unlock and open the door for DOOR_OPEN_DURATION_SEC once both players interact within the co-op window
         if (p1Time !== null && p2Time !== null && Math.abs(p1Time - p2Time) <= windowMs) {
-            doorState.used = true;
-            doorState.door.open = true;
             doorState.interactions.player1 = null;
             doorState.interactions.player2 = null;
+
+            doorState.door.open = true;
+            doorState.door.openRemainingSec = DOOR_OPEN_DURATION_SEC;
+            // Disable the solid backing collider so players can walk through the doorway while open
+            doorState.door.backing?.userData?.collider?.setEnabled(false);
+
             logger.logAction(playerName, `door_unlocked_${doorState.slug}`);
-            return { switchRoom: doorState.slug };
         }
 
         return null;
     }
 
-    animate(time, { delta, deltaTime = delta ?? 0 } = {}) {
-        for (const door of this.doors) {
-            if (door.open) {
-                door.panel.rotation.y = Math.min(
-                    Math.PI / 2,
-                    door.panel.rotation.y + deltaTime * 2
-                );
+    #doorIsOpen(door, deltaTime) {
+        // Swing the door panel open to 90 degrees
+        door.panel.rotation.y = Math.min(
+            Math.PI / 2,
+            door.panel.rotation.y + deltaTime * 2
+        );
 
-                if (door.collider) this.#syncDoorCollider(door);
+        // Transition to the target room once both players cross the open doorway
+        if (
+            this.#isPlayerPastDoor(this.player1, door) &&
+            this.#isPlayerPastDoor(this.player2, door)
+        ) {
+            const doorState = this.doorMap.get(`door-${door.slug}`);
+            if (doorState) doorState.used = true;
+
+            // Seal the door so it stays closed once players return from the room
+            door.open = false;
+            door.openRemainingSec = 0;
+            door.panel.rotation.y = 0;
+            door.backing?.userData?.collider?.setEnabled(true);
+
+            this.player1.removeFromRange(`door-${door.slug}`);
+            this.player2.removeFromRange(`door-${door.slug}`);
+
+            // Stage both players in the hallway just outside this door for their eventual return
+            this.#movePlayerTo(this.player1, this.player1.mesh.position.x, door.z + 3);
+            this.#movePlayerTo(this.player2, this.player2.mesh.position.x, door.z + 3);
+
+            return { switchRoom: door.slug };
+        }
+
+        // Count down the open window, close the door and restore collision if time expires
+        door.openRemainingSec -= deltaTime;
+        if (door.openRemainingSec <= 0) {
+            door.open = false;
+            door.openRemainingSec = 0;
+            door.backing?.userData?.collider?.setEnabled(true);
+
+            for (const player of [this.player1, this.player2]) {
+                // Return any single player who stepped past the threshold back into the hallway before re-locking
+                if (
+                    player?.mesh &&
+                    Math.abs(player.mesh.position.x - door.x) <= HALL_W * 1.5 &&
+                    player.mesh.position.z <= door.z + 0.35
+                ) {
+                    this.#movePlayerTo(player, player.mesh.position.x, door.z + 3);
+                }
+
+                // Restore door range for players still standing at the doorway after re-lock
+                if (this.#isPlayerInDoorRange(player, door) && !player.getInRange().includes(`door-${door.slug}`)) {
+                    player.addToRange(`door-${door.slug}`);
+                }
             }
         }
+    }
+
+    animate(time, deltaTime, inputs) {
+        for (const door of this.doors) {
+            if (door.open) {
+                const switchRoom = this.#doorIsOpen(door, deltaTime); 
+                if (switchRoom) return switchRoom;
+            } else if (door.panel.rotation.y > 0) {
+                // Smoothly swing a closed/timed-out door back to its shut position
+                door.panel.rotation.y = Math.max(
+                    0,
+                    door.panel.rotation.y - deltaTime * 2
+                );
+            }
+        }
+
+        return null;
     }
 }
 export default Maze;
