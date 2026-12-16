@@ -23,6 +23,23 @@ const PILE_SPACING = 4.2;
 const DISPLAY_X = -7.2;
 const EXIT_GUIDE_DEPTH = 4;
 
+const v = (x, y, z) => new THREE.Vector3(x, y, z);
+const mat = (color, extra = {}) => new THREE.MeshStandardMaterial({ color, roughness: 0.9, ...extra });
+
+const floorMat = mat(0xb9ac91, { roughness: 0.95 });
+const timber = mat(0x785034, { roughness: 0.95 });
+const soil = mat(0x3e291b, { roughness: 1 });
+const leafMat = mat(0x477b32);
+const terracotta = mat(0xad5d3c, { roughness: 0.95, side: THREE.DoubleSide });
+const glassFrame = mat(0x738a7b, { metalness: 0.65, roughness: 0.45 });
+const woodFrame = mat(0x806546);
+const tarp = mat(0x25282b);
+const cloth = mat(0xc4ab7b, { roughness: 1 });
+const cardboard = mat(0xa67b50, { roughness: 0.95 });
+const bars = mat(0x4b535e, { metalness: 0.85, roughness: 0.3 });
+const weave = mat(0x8e7953, { roughness: 1 });
+const seam = mat(0x7d5834, { roughness: 0.95 });
+
 class ClimateChamber extends BaseRoom {
   // Initializes room state, shelter layer slots, baseline temperatures, and builds the 3D scene
   constructor(canvasWidth, canvasHeight, timeLimitMinutes = -1) {
@@ -81,15 +98,13 @@ class ClimateChamber extends BaseRoom {
 
   // Builds the interior greenhouse floor and surrounding outdoor grass border
   #buildFloor() {
-    const floor = new THREE.Mesh(
-      new THREE.PlaneGeometry(ROOM_W, ROOM_D),
-      new THREE.MeshStandardMaterial({ color: 0xb9ac91, roughness: 0.95 }),
-    );
+    const floor = new THREE.Mesh(new THREE.PlaneGeometry(ROOM_W, ROOM_D), floorMat);
     floor.name = "greenhouse-floor";
     floor.rotation.x = -Math.PI / 2;
     floor.receiveShadow = true;
     floor.userData.physics = { mass: 0, restitution: 0 };
     this.scene.add(floor);
+
     const border = 8;
     const outerWidth = ROOM_W + border * 2;
     this.grassSurfaces = [];
@@ -99,30 +114,23 @@ class ClimateChamber extends BaseRoom {
       [outerWidth, border, 0, BACK_Z - border / 2],
       [outerWidth, border, 0, ROOM_D / 2 + border / 2],
     ]) {
-      const material = new THREE.MeshStandardMaterial({
-        color: 0x68845b,
-        roughness: 0.95,
-      });
-      const grass = new THREE.Mesh(new THREE.PlaneGeometry(width, depth), material);
+      const grassMaterial = mat(0x68845b, { roughness: 0.95 });
+      const grass = new THREE.Mesh(new THREE.PlaneGeometry(width, depth), grassMaterial);
       grass.name = "outside-grass";
       grass.rotation.x = -Math.PI / 2;
       grass.position.set(x, -0.02, z);
       grass.receiveShadow = true;
       this.scene.add(grass);
-      this.grassSurfaces.push({ material, width, depth });
+      this.grassSurfaces.push({ material: grassMaterial, width, depth });
     }
   }
 
   // Builds decorative raised timber planters along the side walls and terracotta pots near the back wall
   #buildPlanters() {
-    const timber = new THREE.MeshStandardMaterial({ color: 0x785034, roughness: 0.95 });
-    const soil = new THREE.MeshStandardMaterial({ color: 0x3e291b, roughness: 1 });
-    const leafMaterial = new THREE.MeshStandardMaterial({ color: 0x477b32, roughness: 0.9 });
-    const terracotta = new THREE.MeshStandardMaterial({ color: 0xad5d3c, roughness: 0.95 });
     const leafGeometry = new THREE.SphereGeometry(1, 10, 8);
     const addPlant = (group, x, y, z) => {
       for (const side of [-1, 1]) {
-        const leaf = new THREE.Mesh(leafGeometry, leafMaterial);
+        const leaf = new THREE.Mesh(leafGeometry, leafMat);
         leaf.scale.set(0.12, 0.36, 0.1);
         leaf.position.set(x + side * 0.12, y + 0.24, z);
         leaf.rotation.z = side * -0.5;
@@ -153,7 +161,7 @@ class ClimateChamber extends BaseRoom {
           addPlant(bed, 0.3, 0.3, plantZ + 0.2);
         }
         this.scene.add(bed);
-        this.addStaticBoxCollider(1.8, 1.0, 3.4, new THREE.Vector3(x, 0.5, z), 0, "soil-planter-collider");
+        this.addStaticBoxCollider(1.8, 1.0, 3.4, v(x, 0.5, z), 0, "soil-planter-collider");
       }
     }
 
@@ -161,12 +169,8 @@ class ClimateChamber extends BaseRoom {
       const pot = new THREE.Group();
       pot.name = "terracotta-planter";
       pot.position.set(x, 0, -6.7);
-      const body = new THREE.Mesh(
-        new THREE.CylinderGeometry(0.55, 0.38, 0.7, 20, 1, true),
-        terracotta,
-      );
+      const body = new THREE.Mesh(new THREE.CylinderGeometry(0.55, 0.38, 0.7, 20, 1, true), terracotta);
       body.position.y = 0.35;
-      body.material.side = THREE.DoubleSide;
       body.castShadow = true;
       body.receiveShadow = true;
       pot.add(body);
@@ -177,7 +181,7 @@ class ClimateChamber extends BaseRoom {
       pot.add(dirt);
       addPlant(pot, 0, 0.61, 0);
       this.scene.add(pot);
-      this.addStaticBoxCollider(1.1, 1.2, 1.1, new THREE.Vector3(x, 0.6, -6.7), 0, "terracotta-pot-collider");
+      this.addStaticBoxCollider(1.1, 1.2, 1.1, v(x, 0.6, -6.7), 0, "terracotta-pot-collider");
     }
   }
 
@@ -210,17 +214,9 @@ class ClimateChamber extends BaseRoom {
       side: THREE.DoubleSide,
       depthWrite: false,
     });
-    const frame = new THREE.MeshStandardMaterial({
-      color: 0x738a7b,
-      metalness: 0.65,
-      roughness: 0.45,
-    });
     const panelWidth = ROOM_D / 6;
     const panelHeight = WALL_H / 2;
-    const panelGeometry = new THREE.PlaneGeometry(
-      panelWidth - 0.07,
-      panelHeight - 0.07,
-    );
+    const panelGeometry = new THREE.PlaneGeometry(panelWidth - 0.07, panelHeight - 0.07);
 
     for (const x of [-ROOM_W / 2, ROOM_W / 2]) {
       const wall = new THREE.Group();
@@ -231,16 +227,12 @@ class ClimateChamber extends BaseRoom {
           const pane = new THREE.Mesh(panelGeometry, glass);
           pane.name = "greenhouse-glass-panel";
           pane.userData.playerWall = true;
-          pane.position.set(
-            -ROOM_D / 2 + (column + 0.5) * panelWidth,
-            (row + 0.5) * panelHeight,
-            0,
-          );
+          pane.position.set(-ROOM_D / 2 + (column + 0.5) * panelWidth, (row + 0.5) * panelHeight, 0);
           wall.add(pane);
         }
       }
       const addFrame = (width, height, px, py) => {
-        const rail = new THREE.Mesh(new THREE.BoxGeometry(width, height, 0.08), frame);
+        const rail = new THREE.Mesh(new THREE.BoxGeometry(width, height, 0.08), glassFrame);
         rail.name = "greenhouse-panel-frame";
         rail.position.set(px, py, 0);
         rail.castShadow = true;
@@ -256,17 +248,28 @@ class ClimateChamber extends BaseRoom {
       this.scene.add(wall);
     }
 
-    this.addStaticBoxCollider(0.2, WALL_H, ROOM_D, new THREE.Vector3(-ROOM_W / 2, WALL_H / 2, 0), 0, "left-glass-wall-collider");
-    this.addStaticBoxCollider(0.2, WALL_H, ROOM_D, new THREE.Vector3(ROOM_W / 2, WALL_H / 2, 0), 0, "right-glass-wall-collider");
+    this.addStaticBoxCollider(0.2, WALL_H, ROOM_D, v(-ROOM_W / 2, WALL_H / 2, 0), 0, "left-glass-wall-collider");
+    this.addStaticBoxCollider(0.2, WALL_H, ROOM_D, v(ROOM_W / 2, WALL_H / 2, 0), 0, "right-glass-wall-collider");
     const sideWidth = (ROOM_W - OUTDOOR_DOOR_WIDTH) / 2;
     for (const side of [-1, 1]) {
-      this.addStaticBoxCollider(sideWidth, WALL_H, 0.3,
-        new THREE.Vector3(side * (OUTDOOR_DOOR_WIDTH + sideWidth) / 2, WALL_H / 2, BACK_Z),
-        0, "back-wall-collider");
+      this.addStaticBoxCollider(
+        sideWidth,
+        WALL_H,
+        0.3,
+        v((side * (OUTDOOR_DOOR_WIDTH + sideWidth)) / 2, WALL_H / 2, BACK_Z),
+        0,
+        "back-wall-collider",
+      );
     }
-    this.addStaticBoxCollider(OUTDOOR_DOOR_WIDTH, WALL_H - OUTDOOR_DOOR_HEIGHT, 0.3,
-      new THREE.Vector3(0, (WALL_H + OUTDOOR_DOOR_HEIGHT) / 2, BACK_Z), 0, "back-wall-top-collider");
-    this.addStaticBoxCollider(ROOM_W, WALL_H, 0.3, new THREE.Vector3(0, WALL_H / 2, ROOM_D / 2), 0, "front-wall-collider");
+    this.addStaticBoxCollider(
+      OUTDOOR_DOOR_WIDTH,
+      WALL_H - OUTDOOR_DOOR_HEIGHT,
+      0.3,
+      v(0, (WALL_H + OUTDOOR_DOOR_HEIGHT) / 2, BACK_Z),
+      0,
+      "back-wall-top-collider",
+    );
+    this.addStaticBoxCollider(ROOM_W, WALL_H, 0.3, v(0, WALL_H / 2, ROOM_D / 2), 0, "front-wall-collider");
   }
 
   // Spawns Victor at the center of the shelter frame with a thermal status head light
@@ -284,7 +287,7 @@ class ClimateChamber extends BaseRoom {
     this.#updateVictorHeadLight(this.victorTemperature, false);
 
     this.scene.add(victor);
-    this.addStaticBoxCollider(0.8, 1.8, 0.5, new THREE.Vector3(SHELTER_X, 0.9, SHELTER_Z), 0, "victor-collider");
+    this.addStaticBoxCollider(0.8, 1.8, 0.5, v(SHELTER_X, 0.9, SHELTER_Z), 0, "victor-collider");
   }
 
   // Tints Victor's head light and skin emissive color for cold (<30°F), safe (30-36°F), or hot (>36°F) states
@@ -302,12 +305,12 @@ class ClimateChamber extends BaseRoom {
   }
 
   // Creates an invisible box mesh without userData.physics so registerInteractable owns its Rapier collider
-  #createHitbox(width, height, depth, x, y, z, name = "") {
+  #createHitbox(width, height, depth, pos, name = "") {
     const mesh = new THREE.Mesh(
       new THREE.BoxGeometry(width, height, depth),
       new THREE.MeshBasicMaterial({ visible: false }),
     );
-    mesh.position.set(x, y, z);
+    mesh.position.copy(pos);
     if (name) mesh.name = name;
     this.scene.add(mesh);
     return mesh;
@@ -334,21 +337,11 @@ class ClimateChamber extends BaseRoom {
     reflection.mapping = THREE.EquirectangularReflectionMapping;
     reflection.colorSpace = THREE.SRGBColorSpace;
 
-    const aluminum = new THREE.MeshStandardMaterial({
-      color: 0xe3e9ee, metalness: 0.95, roughness: 0.12,
-      envMap: reflection, envMapIntensity: 1.1,
-    });
-    const tarp = new THREE.MeshStandardMaterial({
-      color: 0x25282b, roughness: 0.9,
-    });
-    const cloth = new THREE.MeshStandardMaterial({
-      color: 0xc4ab7b, roughness: 1,
-    });
-    const cardboard = new THREE.MeshStandardMaterial({
-      color: 0xa67b50, roughness: 0.95,
-    });
-    const bars = new THREE.MeshStandardMaterial({
-      color: 0x4b535e, metalness: 0.85, roughness: 0.3,
+    const aluminum = mat(0xe3e9ee, {
+      metalness: 0.95,
+      roughness: 0.12,
+      envMap: reflection,
+      envMapIntensity: 1.1,
     });
 
     this.baseMaterials = { aluminum, plastic: tarp, cloth, cardboard, bars };
@@ -363,8 +356,6 @@ class ClimateChamber extends BaseRoom {
       }),
     );
 
-    const weave = new THREE.MeshStandardMaterial({ color: 0x8e7953, roughness: 1 });
-    const seam = new THREE.MeshStandardMaterial({ color: 0x7d5834, roughness: 0.95 });
     const addBox = (group, width, height, depth, material, x, y, z) => {
       const mesh = new THREE.Mesh(new THREE.BoxGeometry(width, height, depth), material);
       mesh.position.set(x, y, z);
@@ -475,7 +466,7 @@ class ClimateChamber extends BaseRoom {
         entry.colliderW,
         entry.colliderH,
         1.25,
-        new THREE.Vector3(entry.x, entry.colliderH / 2, PILE_Z),
+        v(entry.x, entry.colliderH / 2, PILE_Z),
         0,
         `${entry.material}-pile-collider`,
       );
@@ -483,9 +474,7 @@ class ClimateChamber extends BaseRoom {
         2.2,
         1.6,
         1.85,
-        entry.x,
-        0.8,
-        PILE_Z,
+        v(entry.x, 0.8, PILE_Z),
         `material-${entry.material}-sensor`,
       );
       this.registerInteractable(sensor, `material-${entry.material}`, true);
@@ -500,12 +489,11 @@ class ClimateChamber extends BaseRoom {
     this.shelter.position.set(SHELTER_X, 0, SHELTER_Z);
     this.shelter.userData.noPlayerCollision = true;
 
-    const frameMaterial = new THREE.MeshStandardMaterial({ color: 0x806546, roughness: 0.9 });
     const halfW = SHELTER_W / 2;
     const halfD = SHELTER_D / 2;
     for (const x of [-halfW, halfW]) {
       for (const z of [-halfD, halfD]) {
-        const post = new THREE.Mesh(new THREE.BoxGeometry(0.1, SHELTER_H, 0.1), frameMaterial);
+        const post = new THREE.Mesh(new THREE.BoxGeometry(0.1, SHELTER_H, 0.1), woodFrame);
         post.position.set(x, SHELTER_H / 2, z);
         post.castShadow = true;
         this.shelter.add(post);
@@ -561,18 +549,17 @@ class ClimateChamber extends BaseRoom {
     // Prison-style metal bar vents along the side and back openings to allow warm air circulation
     this.ventBarsGroup = new THREE.Group();
     this.ventBarsGroup.name = "shelter-vent-bars";
-    const ventBarMat = this.baseMaterials.bars;
     const ventBarGeo = new THREE.CylinderGeometry(0.025, 0.025, SHELTER_H - 0.15, 10);
     for (const sideX of [-halfW - 0.09, halfW + 0.09]) {
       for (let i = 0; i < 7; i++) {
-        const bar = new THREE.Mesh(ventBarGeo, ventBarMat);
+        const bar = new THREE.Mesh(ventBarGeo, bars);
         bar.position.set(sideX, SHELTER_H / 2, -halfD + 0.25 + i * ((SHELTER_D - 0.5) / 6));
         bar.castShadow = true;
         this.ventBarsGroup.add(bar);
       }
     }
     for (let i = 0; i < 9; i++) {
-      const bar = new THREE.Mesh(ventBarGeo, ventBarMat);
+      const bar = new THREE.Mesh(ventBarGeo, bars);
       bar.position.set(-halfW + 0.3 + i * ((SHELTER_W - 0.6) / 8), SHELTER_H / 2, -halfD - 0.09);
       bar.castShadow = true;
       this.ventBarsGroup.add(bar);
@@ -588,21 +575,19 @@ class ClimateChamber extends BaseRoom {
       2.4,
       1.6,
       0.7,
-      SHELTER_X,
-      0.8,
-      SHELTER_Z + halfD + 0.45,
+      v(SHELTER_X, 0.8, SHELTER_Z + halfD + 0.45),
       "shelter-front-sensor",
     );
     this.registerInteractable(frontSensor, "shelter-front", true);
 
     // Side & back U-shaped interaction zone (Player 1 -> Outer Wall, Player 2 -> Metal Bar Vents)
     const sideSensors = [
-      [0.7, 1.6, 2.2, SHELTER_X - halfW - 0.45, 0.8, SHELTER_Z - 0.2, "shelter-left-sensor"],
-      [0.7, 1.6, 2.2, SHELTER_X + halfW + 0.45, 0.8, SHELTER_Z - 0.2, "shelter-right-sensor"],
-      [3.6, 1.6, 0.7, SHELTER_X, 0.8, SHELTER_Z - halfD - 0.45, "shelter-back-sensor"],
+      [0.7, 1.6, 2.2, v(SHELTER_X - halfW - 0.45, 0.8, SHELTER_Z - 0.2), "shelter-left-sensor"],
+      [0.7, 1.6, 2.2, v(SHELTER_X + halfW + 0.45, 0.8, SHELTER_Z - 0.2), "shelter-right-sensor"],
+      [3.6, 1.6, 0.7, v(SHELTER_X, 0.8, SHELTER_Z - halfD - 0.45), "shelter-back-sensor"],
     ];
-    for (const [w, h, d, x, y, z, name] of sideSensors) {
-      const sensor = this.#createHitbox(w, h, d, x, y, z, name);
+    for (const [w, h, d, pos, name] of sideSensors) {
+      const sensor = this.#createHitbox(w, h, d, pos, name);
       this.registerInteractable(sensor, "shelter-side-back", true);
     }
 
@@ -690,9 +675,7 @@ class ClimateChamber extends BaseRoom {
       3.4,
       1.6,
       1.8,
-      DISPLAY_X,
-      0.8,
-      BACK_Z + 1.0,
+      v(DISPLAY_X, 0.8, BACK_Z + 1.0),
       "simulator-console-sensor",
     );
     this.registerInteractable(consoleSensor, "simulator-console", true);
@@ -702,7 +685,7 @@ class ClimateChamber extends BaseRoom {
   #setUpExitDoorway() {
     const doorX = 0;
     const doorZ = BACK_Z;
-    this.exitDoorPosition = new THREE.Vector3(doorX, 0, doorZ);
+    this.exitDoorPosition = v(doorX, 0, doorZ);
     const doorPanel = addMazeStyleDoor(this.scene, {
       x: doorX,
       y: 0,
@@ -715,17 +698,15 @@ class ClimateChamber extends BaseRoom {
       OUTDOOR_DOOR_WIDTH,
       OUTDOOR_DOOR_HEIGHT,
       0.4,
-      doorX,
-      OUTDOOR_DOOR_HEIGHT / 2,
-      doorZ,
+      v(doorX, OUTDOOR_DOOR_HEIGHT / 2, doorZ),
       "exit-door-backing",
     );
     this.registerInteractable(doorBacking, "door-exit");
 
     // Side and rear guide colliders keep players inside the exit lane once the door swings open
-    this.addStaticBoxCollider(0.3, WALL_H, EXIT_GUIDE_DEPTH, new THREE.Vector3(doorX - OUTDOOR_DOOR_WIDTH / 2 - 0.15, WALL_H / 2, doorZ - EXIT_GUIDE_DEPTH / 2));
-    this.addStaticBoxCollider(0.3, WALL_H, EXIT_GUIDE_DEPTH, new THREE.Vector3(doorX + OUTDOOR_DOOR_WIDTH / 2 + 0.15, WALL_H / 2, doorZ - EXIT_GUIDE_DEPTH / 2));
-    this.addStaticBoxCollider(OUTDOOR_DOOR_WIDTH, WALL_H, 0.4, new THREE.Vector3(doorX, WALL_H / 2, doorZ - EXIT_GUIDE_DEPTH));
+    this.addStaticBoxCollider(0.3, WALL_H, EXIT_GUIDE_DEPTH, v(doorX - OUTDOOR_DOOR_WIDTH / 2 - 0.15, WALL_H / 2, doorZ - EXIT_GUIDE_DEPTH / 2));
+    this.addStaticBoxCollider(0.3, WALL_H, EXIT_GUIDE_DEPTH, v(doorX + OUTDOOR_DOOR_WIDTH / 2 + 0.15, WALL_H / 2, doorZ - EXIT_GUIDE_DEPTH / 2));
+    this.addStaticBoxCollider(OUTDOOR_DOOR_WIDTH, WALL_H, 0.4, v(doorX, WALL_H / 2, doorZ - EXIT_GUIDE_DEPTH));
 
     this.exitDoor = {
       x: doorX,
@@ -796,17 +777,17 @@ class ClimateChamber extends BaseRoom {
     const geometry = new THREE.CapsuleGeometry(0.3, 1, 8, 8);
     geometry.computeBoundingBox();
     const spawnHeight = -geometry.boundingBox.min.y + 0.1;
-    const materialR = new THREE.MeshStandardMaterial({ color: 0xff0000 });
-    const materialB = new THREE.MeshStandardMaterial({ color: 0x0000ff });
+    const materialR = mat(0xff0000);
+    const materialB = mat(0x0000ff);
 
     const mesh1 = new THREE.Mesh(geometry, materialR);
     mesh1.castShadow = true;
-    mesh1.position.set(-5, spawnHeight -0.1, 7);
+    mesh1.position.set(-5, spawnHeight - 0.1, 7);
     this.scene.add(mesh1);
 
     const mesh2 = new THREE.Mesh(geometry, materialB);
     mesh2.castShadow = true;
-    mesh2.position.set(5, spawnHeight -0.1, 7);
+    mesh2.position.set(5, spawnHeight - 0.1, 7);
     this.scene.add(mesh2);
 
     this.setPlayer1(Player.withModel(mesh1, "player1", 0xd93645));
