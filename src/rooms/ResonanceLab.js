@@ -11,6 +11,10 @@ const HALL_W = 4;
 const HALL_H = 4;
 const HALL_LEN = 14;
 const BACK_Z = -ROOM_D / 2;
+const EXIT_DOOR_Z = -11;
+const EXIT_DOOR_W = 3;
+const EXIT_DOOR_H = 3.65;
+const EXIT_GUIDE_DEPTH = 5;
 const GLASS_FREQUENCY = 600;
 const MIN_FREQUENCY = 300;
 const MAX_FREQUENCY = 900;
@@ -40,9 +44,11 @@ class ResonanceLab extends BaseRoom {
         this.doorOpen = false;
         this.completed = false;
         this.waveDisplays = [];
+        this.exitDoor = null;
         this.build();
     }
 
+    // Constructs the room architecture, lab objects, interactable hitboxes, and players
     build() {
         this.#setUpCameraAndLights();
         this.#setUpFloorAndWalls();
@@ -51,8 +57,10 @@ class ResonanceLab extends BaseRoom {
         this.#setUpAnalyzerWires();
         this.#setUpWaveDisplay();
         this.#setUpReadouts();
-        this.apparatus = addResonanceLabObjects(this.scene);
-        this.exitDoorPosition = this.apparatus.exit.localToWorld(v(1.5, 0, 0));
+        this.objects = addResonanceLabObjects(this.scene);
+        this.exitDoorPosition = this.objects.exit.localToWorld(v(1.5, 0, 0));
+        this.#setUpInteractableObjects();
+        this.#setUpExitDoorway();
         this.setUpPlayers();
         this.loadStoneTextures();
     }
@@ -99,6 +107,74 @@ class ResonanceLab extends BaseRoom {
 
         // Front camera-side boundary
         this.addStaticBoxCollider(ROOM_W, WALL_H, 0.3, v(0, WALL_H / 2, ROOM_D / 2), 0, "front-wall-collider");
+    }
+
+    // Registers solid interactables for the stations and walkable sensor zones for the floor play pads
+    #setUpInteractableObjects() {
+        if (this.objects?.waterTubeHitbox) {
+            this.registerInteractable(this.objects.waterTubeHitbox, "water-tube");
+        }
+        if (this.objects?.stringHitbox) {
+            this.registerInteractable(this.objects.stringHitbox, "tuning-string");
+        }
+
+        const padConfigs = [
+            { x: -8.5, z: 6.5, name: "play-pad-left" },
+            { x: 8.5, z: 6.5, name: "play-pad-right" },
+        ];
+
+        for (const { x, z, name } of padConfigs) {
+            const hitbox = new THREE.Mesh(
+                new THREE.BoxGeometry(1.7, 1, 1.7),
+                new THREE.MeshBasicMaterial({ visible: false }),
+            );
+            hitbox.name = name;
+            hitbox.position.set(x, 0.5, z);
+            this.scene.add(hitbox);
+            this.registerInteractable(hitbox, name, true);
+        }
+    }
+
+    // Builds the hallway exit doorway frame, interactable door backing, and side/rear guide colliders
+    #setUpExitDoorway() {
+        const jambW = (HALL_W - EXIT_DOOR_W) / 2;
+        this.#plane(jambW, HALL_H, v(-(EXIT_DOOR_W / 2 + jambW / 2), HALL_H / 2, EXIT_DOOR_Z));
+        this.#plane(jambW, HALL_H, v(EXIT_DOOR_W / 2 + jambW / 2, HALL_H / 2, EXIT_DOOR_Z));
+        this.#plane(
+            EXIT_DOOR_W,
+            HALL_H - EXIT_DOOR_H,
+            v(0, EXIT_DOOR_H + (HALL_H - EXIT_DOOR_H) / 2, EXIT_DOOR_Z),
+        );
+
+        const doorBacking = new THREE.Mesh(
+            new THREE.BoxGeometry(EXIT_DOOR_W, EXIT_DOOR_H, 0.4),
+            new THREE.MeshBasicMaterial({ visible: false }),
+        );
+        doorBacking.name = "exit-door-backing";
+        doorBacking.position.set(0, EXIT_DOOR_H / 2, EXIT_DOOR_Z);
+        this.scene.add(doorBacking);
+        this.registerInteractable(doorBacking, "door-exit");
+
+        // Side and rear guide colliders keep players inside the exit lane once the door swings open
+        this.addStaticBoxCollider(0.3, HALL_H, EXIT_GUIDE_DEPTH, v(-EXIT_DOOR_W / 2 - 0.15, HALL_H / 2, EXIT_DOOR_Z - EXIT_GUIDE_DEPTH / 2));
+        this.addStaticBoxCollider(0.3, HALL_H, EXIT_GUIDE_DEPTH, v(EXIT_DOOR_W / 2 + 0.15, HALL_H / 2, EXIT_DOOR_Z - EXIT_GUIDE_DEPTH / 2));
+        this.addStaticBoxCollider(EXIT_DOOR_W, HALL_H, 0.4, v(0, HALL_H / 2, EXIT_DOOR_Z - EXIT_GUIDE_DEPTH));
+
+        this.exitDoor = {
+            x: 0,
+            z: EXIT_DOOR_Z,
+            width: EXIT_DOOR_W,
+            height: EXIT_DOOR_H,
+            panel: this.objects.exit,
+            backing: doorBacking,
+            open: false,
+            openRemainingSec: 0,
+            used: false,
+            interactions: {
+                player1: null,
+                player2: null,
+            },
+        };
     }
 
     #setUpGlassPane() {
@@ -294,7 +370,6 @@ class ResonanceLab extends BaseRoom {
         screen.position.set(x, 2, BACK_Z + 0.01);
         screen.name = x < 0 ? "amplitude-analyzer" : "frequency-analyzer";
         this.scene.add(screen);
-
     }
 
     #drawWaveDisplay(context, color, amplitude, cycles) {
@@ -343,7 +418,6 @@ class ResonanceLab extends BaseRoom {
         context.shadowBlur = 12;
         context.stroke();
         context.shadowBlur = 0;
-
     }
 
     setUpPlayers() {
@@ -366,6 +440,7 @@ class ResonanceLab extends BaseRoom {
         this.setPlayer2(Player.withModel(mesh2, "player2", 0x287bd1));
     }
 
+    // Attaches Rapier physics bodies, character controller, and interactables
     enablePhysics(physicsEngine) {
         this.physicsEngine = physicsEngine;
         this.physicsEngine.addScene(this.scene);
@@ -411,7 +486,7 @@ class ResonanceLab extends BaseRoom {
         if (target <= 1 || this.glassStrain < 1) return;
         this.glassBroken = true;
         this.glassPane.removeFromParent();
-        for (const glint of this.apparatus.glints) glint.removeFromParent();
+        for (const glint of this.objects.glints) glint.removeFromParent();
         this.glassShards = new THREE.Group();
         this.glassShards.userData.noPlayerCollision = true;
         this.glassShards.position.z = BACK_Z - 0.12;
@@ -438,11 +513,12 @@ class ResonanceLab extends BaseRoom {
         }
     }
 
-    animate(time, { delta, deltaTime = delta ?? 0 } = {}) {
+    // Updates glass strain, readouts, object animations, and wall analyzer waveforms each frame
+    animate(time, deltaTime, inputs) {
         this.#updateGlass(time, deltaTime);
         this.#updateReadouts();
 
-        const { water, tuner } = this.apparatus;
+        const { water, tuner } = this.objects;
         const waterHeight = Math.max(0.001, this.waterLevel * 2.6);
         water.scale.y = waterHeight / 1.4;
         water.position.y = 0.25 + waterHeight / 2;
