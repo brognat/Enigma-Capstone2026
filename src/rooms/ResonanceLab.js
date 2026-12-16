@@ -842,11 +842,7 @@ class ResonanceLab extends BaseRoom {
         // Shatter only when the sound playing cycle finishes with valid resonance and amplitude
         if (!cycleEnded || !canBreak) return;
 
-        this.shatterGlass();
-    }
-
-    // Shatters the glass barrier, spawns falling shards, removes its physics collider, and log the shatter event
-    shatterGlass() {
+        // Shatters the glass barrier, spawns falling shards, removes its physics collider, and log the shatter event
         if (this.glassBroken) return;
 
         this.glassBroken = true;
