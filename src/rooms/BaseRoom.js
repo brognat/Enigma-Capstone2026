@@ -108,22 +108,25 @@ class BaseRoom {
         this.player2.translate(translation2);
     }
 
+    // Creates Rapier colliders for all queued interactable meshes once physics is initialized
     initInteractables() {
-        for (const { mesh, onInteract } of this.pendingInteractables) {
-            this.addInteractable(mesh, onInteract);
+        for (const { mesh, onInteract, isSensor } of this.pendingInteractables) {
+            this.addInteractable(mesh, onInteract, isSensor);
         }
         this.pendingInteractables = [];
     }
 
-    registerInteractable(mesh, onInteract) {
+    // Registers a mesh as an interactable collider immediately or queues it until physics is enabled
+    registerInteractable(mesh, onInteract, isSensor = false) {
         if (this.physicsEngine) {
-            this.addInteractable(mesh, onInteract);
+            this.addInteractable(mesh, onInteract, isSensor);
         } else {
-            this.pendingInteractables.push({ mesh, onInteract });
+            this.pendingInteractables.push({ mesh, onInteract, isSensor });
         }
     }
 
-    addInteractable(mesh, onInteract) {
+    // Builds a fixed Rapier cuboid collider or walkable sensor from the mesh bounds and binds its interaction name
+    addInteractable(mesh, onInteract, isSensor = false) {
         mesh.geometry.computeBoundingBox();
         const bb = mesh.geometry.boundingBox;
         const hx = (bb.max.x - bb.min.x) / 2;
@@ -134,6 +137,7 @@ class BaseRoom {
             this.physicsEngine.RAPIER.ColliderDesc
                 .cuboid(hx, hy, hz)
                 .setTranslation(mesh.position.x, mesh.position.y, mesh.position.z)
+                .setSensor(isSensor)
                 .setActiveEvents(this.physicsEngine.RAPIER.ActiveEvents.COLLISION_EVENTS) // Enables event reporting
                 .setActiveCollisionTypes(
                     this.physicsEngine.RAPIER.ActiveCollisionTypes.DEFAULT |
@@ -207,14 +211,14 @@ class BaseRoom {
     }
 
     /**
-     * Build the players players.
+     * Build the players
      */
     setUpPlayers() {
         throw new Error("Method 'setUpPlayers()' must be implemented.");
     }
 
     /**
-     * Attach the PhysicsEngine, initialize colliders, controllers, and interactable
+     * Attach the PhysicsEngine, initialize colliders, controllers, and interactables
      */
     enablePhysics(physicsEngine) {
         throw new Error("Method 'enablePhysics(physicsEngine)' must be implemented.");

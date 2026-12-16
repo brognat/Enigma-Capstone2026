@@ -143,6 +143,9 @@ class GameLoop {
         logger.setClock(() => this.timer.getElapsed());
         logger.initSession();
 
+        this.resizeObserver = new ResizeObserver(() => this.onResize());
+        this.resizeObserver.observe(this.root);
+
         // TODO: Remove once Flask is implemented
         const finishEl = document.getElementById("finish-room");
         if (finishEl) {
@@ -272,7 +275,7 @@ class GameLoop {
                 await new Promise((resolve) => setTimeout(resolve, 0));
                 if (this.roomMap.has(config.slug)) continue;
 
-                const room = new config.RoomClass(width, height);
+                const room = new config.RoomClass(width, height, this.time);
                 this.rooms.push(room);
                 this.roomMap.set(config.slug, { room, config });
             }
@@ -354,8 +357,9 @@ class GameLoop {
     }
 
     onResize() {
-        const width = this.root.clientWidth;
-        const height = this.root.clientHeight;
+        const width = Math.max(this.root.clientWidth, 1);
+        const height = Math.max(this.root.clientHeight, 1);
+        this.renderer.setPixelRatio(window.devicePixelRatio);
         this.renderer.setSize(width, height, false);
         if (this.room) {
             this.room.onResize(width, height);
@@ -410,14 +414,18 @@ class GameLoop {
         this.activeConfig = resolvedConfig;
         // Record room entry and update active room context for both puzzle rooms and maze returns
         if (resolvedConfig?.slug) {
-        logger.setCurrentRoom(resolvedConfig.slug);
+            logger.setCurrentRoom(resolvedConfig.slug);
+            logger.logAction("enter_room", "player1", resolvedConfig.slug);
+        }
 
-        if (resolvedConfig.slug !== "maze") {
-            logger.logAction("player1", "enter_room", resolvedConfig.slug);
-        }
-        }
         this.scene = room.getScene();
         this.camera = room.getCamera();
+
+        // Sync incoming room to current game-root size
+        room.onResize(
+            Math.max(this.root.clientWidth, 1),
+            Math.max(this.root.clientHeight, 1),
+        );
 
         const { player1, player2 } = room.getPlayers();
         this.player1 = player1;

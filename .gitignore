@@ -3,6 +3,7 @@ package-lock.json
 dist
 .DS_Store
 .env
+env
 src/ai/chroma_storage
 __pycache__/
 *.py[cod]

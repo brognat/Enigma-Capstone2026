@@ -262,7 +262,7 @@ class Maze extends BaseRoom {
     }
 
     interact(playerName, actionType) {
-        // Player 1 uses 'e' (actionType 0); Player 2 uses '/' (actionType 1)
+        // Player 1 uses 'e' (actionType 0); Player 2 uses 'm' (actionType 1)
         const isValidAction =
             (playerName === "player1" && actionType === 0) ||
             (playerName === "player2" && actionType === 1);
@@ -274,7 +274,7 @@ class Maze extends BaseRoom {
 
         const doorState = this.doorMap.get(target);
 
-        logger.logAction(playerName, `door_interact_${doorState.slug}`);
+        logger.logAction(`door_interact_${doorState.slug}`, playerName);
 
         // Prevent unlocking while prerequisite rooms remain unvisited, logging the attempt silently
         if (this.#isDoorLocked(doorState.slug)) return null;
@@ -298,7 +298,7 @@ class Maze extends BaseRoom {
             // Disable the solid backing collider so players can walk through the doorway while open
             doorState.door.backing?.userData?.collider?.setEnabled(false);
 
-            logger.logAction(playerName, `door_unlocked_${doorState.slug}`);
+            logger.logAction(`door_unlocked_${doorState.slug}`, playerName);
         }
 
         return null;

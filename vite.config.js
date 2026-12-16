@@ -3,6 +3,9 @@ import { resolve } from "path";
 
 export default defineConfig({
   server: {
+    watch: {
+      ignored: ["**/env/**"],
+    },
     proxy: {
       "/api": {
         target: "http://127.0.0.1:49201",
@@ -15,7 +18,8 @@ export default defineConfig({
     rollupOptions: {
       input: {
         main: resolve(import.meta.dirname, "index.html"),
-        game: resolve(import.meta.dirname, "pages/game.html")
+        game: resolve(import.meta.dirname, "pages/game.html"),
+        complete: resolve(import.meta.dirname, "pages/complete.html")
       },
     },
   },
