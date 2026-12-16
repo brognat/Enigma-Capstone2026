@@ -21,10 +21,15 @@ const PILE_START_X = -12.0;
 const WORKBENCH_X = -16.3;
 const WORKBENCH_Z = BACK_Z + 1.2;
 
+const RAFT_SIZE = 2.7;
+const RAFT_CELL_STEP = 0.9;
+const DOCK1_RAFT_POS = new THREE.Vector3(-16.3, 0.16, -6.55);
+const MATERIAL_KEYS = ["planks", "foam", "straw", "metal"];
+
 const v = (x, y, z) => new THREE.Vector3(x, y, z);
 
 class RiverCrossing extends BaseRoom {
-  // Initializes room state, water animation tracking, room timer, and builds the 3D scene
+  // Initializes room state, material carrying, workbench slots, raft state, and builds the 3D scene
   constructor(canvasWidth, canvasHeight, timeLimitMinutes = -1) {
     super(canvasWidth, canvasHeight);
     this.streams = [];
@@ -33,6 +38,22 @@ class RiverCrossing extends BaseRoom {
     this.streamBlockers = { upper: null, lower: null };
     this.materialPiles = [];
     this.logEntries = [];
+
+    this.heldMaterials = { player1: null, player2: null };
+    this.carriedMeshes = { player1: null, player2: null };
+    this.workbenchState = { flotation: null, base: null };
+    this.workbenchAssembly = null;
+
+    this.raftState = {
+      built: false,
+      hasParts: false,
+      phase: "unbuilt", // "unbuilt" | "docked" | "crossing" | "middle-island"
+      flotation: null,
+      base: null,
+      dockSlug: null,
+      group: null,
+    };
+
     this.waterElapsed = 0;
     this.elapsedTime = 0;
     this.roomStartTime = null;
@@ -127,30 +148,19 @@ class RiverCrossing extends BaseRoom {
         shader.uniforms.waterDistance = flow;
         shader.uniforms.waterPhase = { value: phase };
         shader.vertexShader = shader.vertexShader
-          .replace(
-            "#include <common>",
-            "#include <common>\nvarying vec2 vWaterPosition;",
-          )
-          .replace(
-            "#include <begin_vertex>",
-            `#include <begin_vertex>
-             vWaterPosition = position.xy;`,
-          );
+          .replace("#include <common>", "#include <common>\nvarying vec2 vWaterPosition;")
+          .replace("#include <begin_vertex>", "#include <begin_vertex>\nvWaterPosition = position.xy;");
         shader.fragmentShader = shader.fragmentShader
           .replace(
             "#include <common>",
-            `#include <common>
-             varying vec2 vWaterPosition;
-             uniform float waterDistance;
-             uniform float waterPhase;`,
+            "#include <common>\nvarying vec2 vWaterPosition;\nuniform float waterDistance;\nuniform float waterPhase;",
           )
           .replace(
             "#include <map_fragment>",
             `vec2 flowPosition = vWaterPosition - vec2(waterDistance, 0.0);
              vec2 distortion = vec2(
                sin(3.2 * flowPosition.x + 1.7 * flowPosition.y + waterPhase),
-               sin(6.1 * (flowPosition.x - 0.45 * waterDistance)
-                 - 4.3 * flowPosition.y - waterPhase)
+               sin(6.1 * (flowPosition.x - 0.45 * waterDistance) - 4.3 * flowPosition.y - waterPhase)
              );
              vec3 caustics = texture2D(map, vMapUv + 0.036 * distortion).rgb;
              diffuseColor.rgb *= mix(vec3(0.012, 0.095, 0.115), caustics, 0.23);`,
@@ -186,15 +196,7 @@ class RiverCrossing extends BaseRoom {
       mesh.position.set(0, 0, z);
       mesh.receiveShadow = true;
       this.scene.add(mesh);
-      this.streams.push({
-        mesh,
-        z,
-        direction,
-        phase,
-        flow,
-        waterTileWidth,
-        waterFlowSpeed,
-      });
+      this.streams.push({ mesh, z, direction, phase, flow, waterTileWidth, waterFlowSpeed });
     };
 
     addBank(-(BANK_D + STREAM_D));
@@ -203,7 +205,6 @@ class RiverCrossing extends BaseRoom {
     addStream(-STREAM_Z, 1, 0);
     addStream(STREAM_Z, -1, 1.7);
 
-    // Arena perimeter boundary colliders (back wall at BACK_Z, front, left, and right edges)
     this.addStaticBoxCollider(ROOM_W, WALL_H, 0.3, v(0, WALL_H / 2, BACK_Z), 0, "back-wall-collider");
     this.addStaticBoxCollider(ROOM_W, WALL_H, 0.3, v(0, WALL_H / 2, ROOM_D / 2), 0, "front-wall-collider");
     this.addStaticBoxCollider(0.3, WALL_H, ROOM_D, v(-ROOM_W / 2, WALL_H / 2, 0), 0, "left-wall-collider");
@@ -286,10 +287,7 @@ class RiverCrossing extends BaseRoom {
           12 * Math.sin(y * 0.65 + 1.5 * Math.sin(x * 0.05)) +
           5 * Math.sin(y * 2.6 + x * 0.08),
         );
-        woodPixels.set(
-          [145 + grain, 96 + grain, 52 + grain, 255],
-          (y * 128 + x) * 4,
-        );
+        woodPixels.set([145 + grain, 96 + grain, 52 + grain, 255], (y * 128 + x) * 4);
       }
     }
 
@@ -297,10 +295,7 @@ class RiverCrossing extends BaseRoom {
     woodTexture.colorSpace = THREE.SRGBColorSpace;
     woodTexture.wrapS = woodTexture.wrapT = THREE.RepeatWrapping;
     woodTexture.needsUpdate = true;
-    const dockWood = new THREE.MeshStandardMaterial({
-      map: woodTexture,
-      roughness: 0.9,
-    });
+    const dockWood = new THREE.MeshStandardMaterial({ map: woodTexture, roughness: 0.9 });
     const slatGeometry = new THREE.BoxGeometry(2.4, 0.14, 0.2);
     const slatCount = 6;
     const slatSpacing = 0.23;
@@ -315,8 +310,7 @@ class RiverCrossing extends BaseRoom {
       const isUpper = streamZ < 0;
 
       for (const bank of [-1, 1]) {
-        const dockX = bank * direction *
-          (ROOM_W / 2 - slatGeometry.parameters.width / 2 - 0.5);
+        const dockX = bank * direction * (ROOM_W / 2 - slatGeometry.parameters.width / 2 - 0.5);
         const dockZ = streamZ + bank * (STREAM_D / 2 + 0.15);
         const slug = isUpper
           ? (bank === -1 ? "dock-river1-start" : "dock-river1-end")
@@ -345,22 +339,8 @@ class RiverCrossing extends BaseRoom {
         }
         this.scene.add(group);
 
-        this.addStaticBoxCollider(
-          2.4,
-          0.9,
-          1.35,
-          v(dockX, 0.45, dockZ),
-          0,
-          `${slug}-collider`,
-        );
-
-        const sensor = this.#createHitbox(
-          3.0,
-          1.6,
-          2.2,
-          v(dockX, 0.8, dockZ + bank * 0.35),
-          `${slug}-sensor`,
-        );
+        this.addStaticBoxCollider(2.4, 0.9, 1.35, v(dockX, 0.45, dockZ), 0, `${slug}-collider`);
+        const sensor = this.#createHitbox(3.0, 1.6, 2.2, v(dockX, 0.8, dockZ + bank * 0.35), `${slug}-sensor`);
         this.registerInteractable(sensor, slug, true);
 
         this.docks[slug] = { slug, x: dockX, z: dockZ, bank, streamZ, group, sensor };
@@ -368,30 +348,25 @@ class RiverCrossing extends BaseRoom {
     }
   }
 
-  // Builds spaced material piles with large signs, two-zone workbench, watermills, logs, and pedestals
+  // Builds spaced material piles, two-zone workbench + previews, watermills, logs, and pedestals
   #buildChallengeObjects() {
     const wood = new THREE.MeshStandardMaterial({ color: 0xb47c43, roughness: 0.9 });
     const bark = new THREE.MeshStandardMaterial({ color: 0x684329, roughness: 1 });
     const foam = new THREE.MeshStandardMaterial({ color: 0xe7eee4, roughness: 0.95 });
     const straw = new THREE.MeshStandardMaterial({ color: 0xd8b454, roughness: 1 });
     const twine = new THREE.MeshStandardMaterial({ color: 0x7c5530, roughness: 1 });
-    const metal = new THREE.MeshStandardMaterial({
-      color: 0x8997a3, metalness: 0.7, roughness: 0.35,
-    });
+    const metal = new THREE.MeshStandardMaterial({ color: 0x8997a3, metalness: 0.7, roughness: 0.35 });
     const stone = new THREE.MeshStandardMaterial({ color: 0x59636a, roughness: 0.9 });
     const ruby = new THREE.MeshStandardMaterial({
-      color: 0xc50920, emissive: 0xff0715, emissiveIntensity: 1.6,
-      metalness: 0.15, roughness: 0.2, flatShading: true,
+      color: 0xc50920,
+      emissive: 0xff0715,
+      emissiveIntensity: 1.6,
+      metalness: 0.15,
+      roughness: 0.2,
+      flatShading: true,
     });
 
-    this.raftMaterials = {
-      planks: wood,
-      foam,
-      straw,
-      metal,
-      wood,
-      bark,
-    };
+    this.raftMaterials = { planks: wood, foam, straw, metal, wood, bark, twine };
 
     const group = (name, x, z) => {
       const object = new THREE.Group();
@@ -422,14 +397,7 @@ class RiverCrossing extends BaseRoom {
       [11, 0.7, 0.3],
     ];
     this.logEntries = logConfigs.map(([x, z, angle], index) => {
-      const log = mesh(
-        logs,
-        new THREE.CylinderGeometry(0.16, 0.18, 1.7, 16),
-        [bark, wood, wood],
-        x,
-        0.18,
-        z,
-      );
+      const log = mesh(logs, new THREE.CylinderGeometry(0.16, 0.18, 1.7, 16), [bark, wood, wood], x, 0.18, z);
       log.name = `island-log-${index}`;
       log.rotation.set(Math.PI / 2, 0, angle);
 
@@ -448,7 +416,6 @@ class RiverCrossing extends BaseRoom {
       };
     });
 
-    // Walkable roller track sensor between River 1 landing dock (z = -2.85) and River 2 departure dock (z = +2.85)
     const rollerZone = this.#createHitbox(2.6, 1.6, 4.4, v(16.3, 0.8, 0), "log-roller-zone-sensor");
     this.registerInteractable(rollerZone, "log-roller-zone", true);
 
@@ -459,16 +426,7 @@ class RiverCrossing extends BaseRoom {
     const planks = group("raft-material-planks", planksX, PILE_Z);
     for (let layer = 0; layer < 3; layer++) {
       for (let i = 0; i < 4; i++) {
-        box(
-          planks,
-          0.45,
-          0.16,
-          2.8,
-          wood,
-          (i - 1.5) * 0.5 + (layer % 2) * 0.12,
-          0.08 + layer * 0.16,
-          0,
-        );
+        box(planks, 0.45, 0.16, 2.8, wood, (i - 1.5) * 0.5 + (layer % 2) * 0.12, 0.08 + layer * 0.16, 0);
       }
     }
 
@@ -509,21 +467,8 @@ class RiverCrossing extends BaseRoom {
     this.materialPiles = supplyConfigs.map((entry) => {
       entry.object.scale.setScalar(0.65);
       const sign = this.#createMaterialSign(entry.label, entry.x, PILE_Z);
-      this.addStaticBoxCollider(
-        1.4,
-        0.55,
-        1.5,
-        v(entry.x, 0.275, PILE_Z),
-        0,
-        `${entry.object.name}-collider`,
-      );
-      const sensor = this.#createHitbox(
-        1.9,
-        1.6,
-        1.9,
-        v(entry.x, 0.8, PILE_Z),
-        `material-${entry.key}-sensor`,
-      );
+      this.addStaticBoxCollider(1.4, 0.55, 1.5, v(entry.x, 0.275, PILE_Z), 0, `${entry.object.name}-collider`);
+      const sensor = this.#createHitbox(1.9, 1.6, 1.9, v(entry.x, 0.8, PILE_Z), `material-${entry.key}-sensor`);
       this.registerInteractable(sensor, `material-${entry.key}`, true);
       return { ...entry, sign, sensor };
     });
@@ -542,22 +487,12 @@ class RiverCrossing extends BaseRoom {
     box(workbench, 3.1, 0.18, 0.12, bark, 0, 0.85, -0.6);
     this.addStaticBoxCollider(3.4, 1.5, 1.5, v(WORKBENCH_X, 0.75, WORKBENCH_Z), 0, "workbench-collider");
 
-    const flotationZone = this.#createHitbox(
-      1.6,
-      1.6,
-      1.25,
-      v(WORKBENCH_X - 0.9, 0.8, WORKBENCH_Z + 0.95),
-      "workbench-flotation-sensor",
-    );
-    const baseZone = this.#createHitbox(
-      1.6,
-      1.6,
-      1.25,
-      v(WORKBENCH_X + 0.9, 0.8, WORKBENCH_Z + 0.95),
-      "workbench-base-sensor",
-    );
+    const flotationZone = this.#createHitbox(1.6, 1.6, 1.25, v(WORKBENCH_X - 0.9, 0.8, WORKBENCH_Z + 0.95), "workbench-flotation-sensor");
+    const baseZone = this.#createHitbox(1.6, 1.6, 1.25, v(WORKBENCH_X + 0.9, 0.8, WORKBENCH_Z + 0.95), "workbench-base-sensor");
     this.registerInteractable(flotationZone, "workbench-flotation", true);
     this.registerInteractable(baseZone, "workbench-base", true);
+
+    this.#buildWorkbenchAssembly(workbench);
 
     // Sixteen-paddle watermills spinning alongside the two opposite-flowing rivers
     const rimShape = new THREE.Shape();
@@ -566,7 +501,9 @@ class RiverCrossing extends BaseRoom {
     rimHole.absarc(0, 0, 1.76, 0, Math.PI * 2, true);
     rimShape.holes.push(rimHole);
     const rimGeometry = new THREE.ExtrudeGeometry(rimShape, {
-      depth: 0.16, bevelEnabled: false, curveSegments: 64,
+      depth: 0.16,
+      bevelEnabled: false,
+      curveSegments: 64,
     });
 
     for (const { mesh: stream, direction } of this.streams) {
@@ -587,11 +524,11 @@ class RiverCrossing extends BaseRoom {
         mesh(wheel, rimGeometry, bark, 0, 0, z - 0.08);
         for (let i = 0; i < 2; i++) {
           const spoke = box(wheel, 3.8, 0.18, 0.16, wood, 0, 0, z);
-          spoke.rotation.z = i * Math.PI / 2;
+          spoke.rotation.z = (i * Math.PI) / 2;
         }
       }
       for (let i = 0; i < 16; i++) {
-        const angle = i * Math.PI / 8;
+        const angle = (i * Math.PI) / 8;
         const paddle = box(
           wheel,
           0.16,
@@ -602,16 +539,9 @@ class RiverCrossing extends BaseRoom {
           1.9 * Math.sin(angle),
           0,
         );
-        paddle.rotation.z = angle + direction * Math.PI / 12;
+        paddle.rotation.z = angle + (direction * Math.PI) / 12;
       }
-      const axle = mesh(
-        mill,
-        new THREE.CylinderGeometry(0.18, 0.18, STREAM_D + 1.4, 16),
-        metal,
-        0,
-        1.8,
-        0,
-      );
+      const axle = mesh(mill, new THREE.CylinderGeometry(0.18, 0.18, STREAM_D + 1.4, 16), metal, 0, 1.8, 0);
       axle.rotation.x = Math.PI / 2;
       this.watermills.push({ wheel, direction });
     }
@@ -627,21 +557,8 @@ class RiverCrossing extends BaseRoom {
     const glow = new THREE.PointLight(0xff1025, 10, 9, 2);
     glow.name = "jewel-red-glow";
     jewel.add(glow);
-    this.addStaticBoxCollider(
-      1.6,
-      2.4,
-      1.6,
-      v(artifact.position.x, 1.2, artifact.position.z),
-      0,
-      "jewel-pedestal-collider",
-    );
-    const jewelSensor = this.#createHitbox(
-      2.3,
-      1.6,
-      2.3,
-      v(artifact.position.x, 0.8, artifact.position.z),
-      "jewel-pedestal-sensor",
-    );
+    this.addStaticBoxCollider(1.6, 2.4, 1.6, v(artifact.position.x, 1.2, artifact.position.z), 0, "jewel-pedestal-collider");
+    const jewelSensor = this.#createHitbox(2.3, 1.6, 2.3, v(artifact.position.x, 0.8, artifact.position.z), "jewel-pedestal-sensor");
     this.registerInteractable(jewelSensor, "jewel-pedestal", true);
 
     const lamp = new THREE.Group();
@@ -658,8 +575,11 @@ class RiverCrossing extends BaseRoom {
     this.sourceGemLamp = { jewel, pedestal: artifact, lens, light: lampLight, lit: true };
 
     const wirePoints = [
-      [0.58, 0.85, 0], [0.95, 0.85, 0], [0.95, 0.85, -0.7],
-      [0.95, 3.7, -0.7], [0, 3.7, -0.7],
+      [0.58, 0.85, 0],
+      [0.95, 0.85, 0],
+      [0.95, 0.85, -0.7],
+      [0.95, 3.7, -0.7],
+      [0, 3.7, -0.7],
     ].map(([x, y, z]) => v(x, y, z));
     const wirePath = new THREE.CurvePath();
     for (let i = 1; i < wirePoints.length; i++) {
@@ -681,41 +601,315 @@ class RiverCrossing extends BaseRoom {
     box(destination, 1.15, 1.14, 1.15, stone, 0, 0.75, 0);
     box(destination, 1.6, 0.18, 1.6, stone, 0, 1.41, 0);
     const indicatorMaterial = new THREE.MeshStandardMaterial({
-      color: 0x53141a, emissive: 0xff1025, emissiveIntensity: 0,
+      color: 0x53141a,
+      emissive: 0xff1025,
+      emissiveIntensity: 0,
       roughness: 0.25,
     });
     box(destination, 0.64, 0.56, 0.12, metal, 0, 0.85, 0.62);
-    const indicator = mesh(
-      destination,
-      new THREE.SphereGeometry(0.2, 20, 12),
-      indicatorMaterial,
-      0,
-      0.85,
-      0.74,
-    );
+    const indicator = mesh(destination, new THREE.SphereGeometry(0.2, 20, 12), indicatorMaterial, 0, 0.85, 0.74);
     indicator.name = "third-island-gem-indicator";
     indicator.scale.z = 0.5;
     const destinationLight = new THREE.PointLight(0xff1025, 0, 7, 2);
     destinationLight.name = "third-island-gem-light";
     destinationLight.position.set(0, 0.85, 0.9);
     destination.add(destinationLight);
-    this.addStaticBoxCollider(
-      1.6,
-      1.6,
-      1.6,
-      v(destination.position.x, 0.8, destination.position.z),
-      0,
-      "destination-pedestal-collider",
-    );
-    const destinationSensor = this.#createHitbox(
-      2.3,
-      1.6,
-      2.3,
-      v(destination.position.x, 0.8, destination.position.z),
-      "destination-pedestal-sensor",
-    );
+    this.addStaticBoxCollider(1.6, 1.6, 1.6, v(destination.position.x, 0.8, destination.position.z), 0, "destination-pedestal-collider");
+    const destinationSensor = this.#createHitbox(2.3, 1.6, 2.3, v(destination.position.x, 0.8, destination.position.z), "destination-pedestal-sensor");
     this.registerInteractable(destinationSensor, "destination-pedestal", true);
     this.destinationPedestal = { group: destination, indicator, light: destinationLight };
+  }
+
+  // Builds the tabletop miniature raft assembly and Red/Blue translucent previews on the workbench
+  #buildWorkbenchAssembly(workbench) {
+    const createPreviewBox = (width, height, depth, color, y) => {
+      const mesh = new THREE.Mesh(
+        new THREE.BoxGeometry(width, height, depth),
+        new THREE.MeshBasicMaterial({ color, transparent: true, opacity: 0.35, depthWrite: false }),
+      );
+      mesh.position.set(0, y, 0);
+      mesh.visible = false;
+      workbench.add(mesh);
+      return mesh;
+    };
+
+    const flotationHolder = new THREE.Group();
+    flotationHolder.position.set(0, 1.49, 0);
+    workbench.add(flotationHolder);
+
+    const baseHolder = new THREE.Group();
+    baseHolder.position.set(0, 1.63, 0);
+    workbench.add(baseHolder);
+
+    const divider = new THREE.Mesh(new THREE.BoxGeometry(0.05, 0.04, 1.38), this.raftMaterials.bark);
+    divider.position.set(0, 1.45, 0);
+    workbench.add(divider);
+
+    this.workbenchAssembly = {
+      flotationHolder,
+      baseHolder,
+      previews: {
+        player1: {
+          flotation: createPreviewBox(2.05, 0.14, 1.15, 0xff4d5e, 1.49),
+          base: createPreviewBox(2.15, 0.12, 1.22, 0xff4d5e, 1.63),
+        },
+        player2: {
+          flotation: createPreviewBox(2.05, 0.14, 1.15, 0x4da6ff, 1.49),
+          base: createPreviewBox(2.15, 0.12, 1.22, 0x4da6ff, 1.63),
+        },
+      },
+    };
+  }
+
+  // Creates a distinct 3D mesh for a carried material swatch in front of a player's hands
+  #createMaterialSwatch(materialKey) {
+    const group = new THREE.Group();
+    group.name = `carried-material-${materialKey}`;
+    const mat = this.raftMaterials[materialKey];
+
+    if (materialKey === "planks") {
+      for (const x of [-0.14, 0, 0.14]) {
+        const plank = new THREE.Mesh(new THREE.BoxGeometry(0.11, 0.08, 0.62), mat);
+        plank.position.x = x;
+        plank.castShadow = true;
+        group.add(plank);
+      }
+    } else if (materialKey === "foam") {
+      const block = new THREE.Mesh(new THREE.BoxGeometry(0.46, 0.18, 0.46), mat);
+      block.castShadow = true;
+      group.add(block);
+    } else if (materialKey === "straw") {
+      const bundle = new THREE.Mesh(new THREE.CylinderGeometry(0.13, 0.13, 0.6, 12), mat);
+      bundle.rotation.z = Math.PI / 2;
+      bundle.castShadow = true;
+      group.add(bundle);
+      for (const x of [-0.16, 0.16]) {
+        const band = new THREE.Mesh(new THREE.CylinderGeometry(0.136, 0.136, 0.04, 12), this.raftMaterials.twine);
+        band.rotation.z = Math.PI / 2;
+        band.position.x = x;
+        group.add(band);
+      }
+    } else if (materialKey === "metal") {
+      const plate = new THREE.Mesh(new THREE.BoxGeometry(0.48, 0.05, 0.54), mat);
+      plate.castShadow = true;
+      group.add(plate);
+    }
+
+    return group;
+  }
+
+  // Attaches, swaps, or clears the visual material swatch held by a player
+  #setPlayerHeldMaterial(playerName, materialKey) {
+    const player = playerName === "player1" ? this.player1 : this.player2;
+    if (!player) return;
+
+    const existing = this.carriedMeshes[playerName];
+    if (existing) {
+      existing.parent?.remove(existing);
+      this.carriedMeshes[playerName] = null;
+    }
+
+    this.heldMaterials[playerName] = materialKey;
+    if (!materialKey) return;
+
+    const swatch = this.#createMaterialSwatch(materialKey);
+    swatch.position.set(0, 0.1, 0.52);
+    player.mesh.add(swatch);
+    this.carriedMeshes[playerName] = swatch;
+  }
+
+  // Resolves which workbench slot ("flotation" | "base") a player is targeting using sensor overlap + X tie-breaker
+  #getWorkbenchTarget(player) {
+    if (!player) return null;
+    const inRange = player.getInRange();
+    const nearFlotation = inRange.includes("workbench-flotation");
+    const nearBase = inRange.includes("workbench-base");
+    if (!nearFlotation && !nearBase) return null;
+    if (nearFlotation && !nearBase) return "flotation";
+    if (nearBase && !nearFlotation) return "base";
+    return player.mesh.position.x < WORKBENCH_X ? "flotation" : "base";
+  }
+
+  // Rebuilds the tabletop miniature layers on the workbench to match workbenchState
+  #refreshWorkbenchMiniature() {
+    if (!this.workbenchAssembly) return;
+    const { flotationHolder, baseHolder } = this.workbenchAssembly;
+    flotationHolder.clear();
+    baseHolder.clear();
+
+    const makeMiniLayer = (key, isBase) => {
+      const mat = this.raftMaterials[key];
+      const w = isBase ? 2.1 : 1.95;
+      const d = isBase ? 1.18 : 1.1;
+      if (key === "straw") {
+        const layer = new THREE.Group();
+        for (const z of [-0.32, 0, 0.32]) {
+          const bundle = new THREE.Mesh(new THREE.CylinderGeometry(0.075, 0.075, w, 12), mat);
+          bundle.rotation.z = Math.PI / 2;
+          bundle.position.z = z;
+          bundle.castShadow = true;
+          layer.add(bundle);
+        }
+        return layer;
+      }
+      const mesh = new THREE.Mesh(new THREE.BoxGeometry(w, isBase ? 0.1 : 0.13, d), mat);
+      mesh.castShadow = true;
+      return mesh;
+    };
+
+    if (this.workbenchState.flotation) {
+      flotationHolder.add(makeMiniLayer(this.workbenchState.flotation, false));
+    }
+    if (this.workbenchState.base) {
+      baseHolder.add(makeMiniLayer(this.workbenchState.base, true));
+    }
+  }
+
+  // Updates the pulsing translucent Red/Blue workbench placement & removal previews each frame
+  #updateWorkbenchPreviews() {
+    if (!this.workbenchAssembly) return;
+    const pulse = 0.24 + 0.14 * Math.sin(this.elapsedTime * 5);
+
+    for (const [playerName, player] of [["player1", this.player1], ["player2", this.player2]]) {
+      const target = this.#getWorkbenchTarget(player);
+      const held = this.heldMaterials[playerName];
+      const slotPreviews = this.workbenchAssembly.previews[playerName];
+
+      for (const slot of ["flotation", "base"]) {
+        const preview = slotPreviews[slot];
+        const canPlaceOrSwap = target === slot && Boolean(held);
+        const canRemove = target === slot && !held && Boolean(this.workbenchState[slot]);
+        preview.visible = canPlaceOrSwap || canRemove;
+        if (preview.visible) {
+          preview.material.opacity = canPlaceOrSwap ? pulse + 0.12 : pulse * 0.7;
+        }
+      }
+    }
+  }
+
+  // Builds the 2.7 x 2.7 3D raft mesh from whichever flotation and/or base parts are installed
+  #buildRaftMesh(flotationKey, baseKey) {
+    const raft = new THREE.Group();
+    raft.name = "assembled-raft";
+
+    const addPart = (geometry, material, x, y, z) => {
+      const mesh = new THREE.Mesh(geometry, material);
+      mesh.position.set(x, y, z);
+      mesh.castShadow = true;
+      mesh.receiveShadow = true;
+      raft.add(mesh);
+      return mesh;
+    };
+
+    // Flotation layer (rendered whenever flotationKey is installed)
+    if (flotationKey) {
+      const floatMat = this.raftMaterials[flotationKey];
+      if (flotationKey === "foam") {
+        for (const x of [-0.95, 0, 0.95]) {
+          addPart(new THREE.BoxGeometry(0.66, 0.22, RAFT_SIZE), floatMat, x, -0.02, 0);
+        }
+      } else if (flotationKey === "planks") {
+        for (const x of [-0.98, -0.33, 0.33, 0.98]) {
+          const log = addPart(new THREE.CylinderGeometry(0.13, 0.13, RAFT_SIZE, 14), floatMat, x, -0.02, 0);
+          log.rotation.x = Math.PI / 2;
+        }
+      } else if (flotationKey === "straw") {
+        for (const x of [-0.96, -0.32, 0.32, 0.96]) {
+          const bundle = addPart(new THREE.CylinderGeometry(0.15, 0.15, RAFT_SIZE, 14), floatMat, x, -0.02, 0);
+          bundle.rotation.x = Math.PI / 2;
+          for (const z of [-0.75, 0, 0.75]) {
+            const band = addPart(
+              new THREE.CylinderGeometry(0.156, 0.156, 0.06, 14),
+              this.raftMaterials.twine,
+              x,
+              -0.02,
+              z,
+            );
+            band.rotation.x = Math.PI / 2;
+          }
+        }
+      } else if (flotationKey === "metal") {
+        for (const x of [-0.92, 0.92]) {
+          addPart(new THREE.BoxGeometry(0.62, 0.22, RAFT_SIZE), floatMat, x, -0.04, 0);
+        }
+      }
+    }
+
+    // Base deck layer (rendered whenever baseKey is installed)
+    if (baseKey) {
+      const baseMat = this.raftMaterials[baseKey];
+      if (baseKey === "planks") {
+        const plankCount = 7;
+        const step = RAFT_SIZE / plankCount;
+        for (let i = 0; i < plankCount; i++) {
+          addPart(
+            new THREE.BoxGeometry(RAFT_SIZE, 0.1, step * 0.88),
+            baseMat,
+            0,
+            0.13,
+            -RAFT_SIZE / 2 + step * (i + 0.5),
+          );
+        }
+      } else if (baseKey === "straw") {
+        const bundleCount = 7;
+        const step = RAFT_SIZE / bundleCount;
+        for (let i = 0; i < bundleCount; i++) {
+          const reed = addPart(
+            new THREE.CylinderGeometry(0.085, 0.085, RAFT_SIZE, 12),
+            baseMat,
+            0,
+            0.13,
+            -RAFT_SIZE / 2 + step * (i + 0.5),
+          );
+          reed.rotation.z = Math.PI / 2;
+        }
+      } else {
+        addPart(new THREE.BoxGeometry(RAFT_SIZE, 0.1, RAFT_SIZE), baseMat, 0, 0.13, 0);
+      }
+
+      const lineMat = new THREE.MeshStandardMaterial({ color: 0x2e241b, roughness: 0.95 });
+      for (const offset of [-RAFT_CELL_STEP / 2, RAFT_CELL_STEP / 2]) {
+        addPart(new THREE.BoxGeometry(0.03, 0.015, RAFT_SIZE - 0.08), lineMat, offset, 0.188, 0);
+        addPart(new THREE.BoxGeometry(RAFT_SIZE - 0.08, 0.015, 0.03), lineMat, 0, 0.188, offset);
+      }
+    }
+
+    return raft;
+  }
+
+  // Spawns, live-updates, or removes the raft at Dock 1 as soon as at least one workbench part is installed
+  #syncRaftWithWorkbench() {
+    if (this.raftState.phase !== "unbuilt" && this.raftState.dockSlug !== "dock-river1-start") {
+      return;
+    }
+
+    const { flotation, base } = this.workbenchState;
+    if (this.raftState.group) {
+      this.scene.remove(this.raftState.group);
+      this.raftState.group = null;
+    }
+
+    if (!flotation && !base) {
+      this.raftState.built = false;
+      this.raftState.hasParts = false;
+      this.raftState.phase = "unbuilt";
+      this.raftState.flotation = null;
+      this.raftState.base = null;
+      this.raftState.dockSlug = null;
+      return;
+    }
+
+    const raftGroup = this.#buildRaftMesh(flotation, base);
+    raftGroup.position.copy(DOCK1_RAFT_POS);
+    this.scene.add(raftGroup);
+
+    this.raftState.hasParts = true;
+    this.raftState.built = Boolean(flotation && base);
+    this.raftState.phase = "docked";
+    this.raftState.flotation = flotation;
+    this.raftState.base = base;
+    this.raftState.dockSlug = "dock-river1-start";
+    this.raftState.group = raftGroup;
   }
 
   // Loads and tiles the grass, water, and solid stone back-wall textures asynchronously after scene build
@@ -733,8 +927,7 @@ class RiverCrossing extends BaseRoom {
             baseTexture === grassTexture
               ? THREE.MirroredRepeatWrapping
               : THREE.RepeatWrapping;
-          const tileHeight =
-            (tileWidth * baseTexture.image.height) / baseTexture.image.width;
+          const tileHeight = (tileWidth * baseTexture.image.height) / baseTexture.image.width;
           texture.repeat.set(width / tileWidth, height / tileHeight);
           texture.needsUpdate = true;
           return texture;
@@ -751,8 +944,7 @@ class RiverCrossing extends BaseRoom {
 
         for (const { mesh, z, waterTileWidth } of this.streams) {
           const texture = tiledTexture(waterTexture, TERRAIN_W, STREAM_D, waterTileWidth);
-          const tileDepth =
-            (waterTileWidth * waterTexture.image.height) / waterTexture.image.width;
+          const tileDepth = (waterTileWidth * waterTexture.image.height) / waterTexture.image.width;
           texture.offset.y = (ROOM_D / 2 - z - STREAM_D / 2) / tileDepth;
           mesh.material.map = texture;
           mesh.material.needsUpdate = true;
@@ -825,8 +1017,7 @@ class RiverCrossing extends BaseRoom {
     const { RAPIER, world } = this.physicsEngine;
     const createBlocker = (streamZ) =>
       world.createCollider(
-        RAPIER.ColliderDesc.cuboid(ROOM_W / 2, WALL_H / 2, STREAM_D / 2)
-          .setTranslation(0, WALL_H / 2, streamZ),
+        RAPIER.ColliderDesc.cuboid(ROOM_W / 2, WALL_H / 2, STREAM_D / 2).setTranslation(0, WALL_H / 2, streamZ),
       );
 
     this.streamBlockers.upper = createBlocker(-STREAM_Z);
@@ -865,17 +1056,55 @@ class RiverCrossing extends BaseRoom {
     return null;
   }
 
-  // Handles player interaction inputs (wired up in subsequent commits)
+  // Handles material pile pickup/swap/return and two-zone workbench placement/removal
   interact(playerName, actionType) {
     const isValidAction =
       (playerName === "player1" && actionType === 0) ||
       (playerName === "player2" && actionType === 1);
     if (!isValidAction) return null;
 
+    const player = playerName === "player1" ? this.player1 : this.player2;
+    if (!player) return null;
+    const inRange = player.getInRange();
+
+    for (const key of MATERIAL_KEYS) {
+      if (inRange.includes(`material-${key}`)) {
+        const currentlyHeld = this.heldMaterials[playerName];
+        if (currentlyHeld === key) {
+          this.#setPlayerHeldMaterial(playerName, null);
+        } else {
+          this.#setPlayerHeldMaterial(playerName, key);
+        }
+        return null;
+      }
+    }
+
+    const wbTarget = this.#getWorkbenchTarget(player);
+    if (wbTarget) {
+      const held = this.heldMaterials[playerName];
+      const existing = this.workbenchState[wbTarget];
+
+      if (held) {
+        this.workbenchState[wbTarget] = held;
+        this.#setPlayerHeldMaterial(playerName, existing);
+        this.#refreshWorkbenchMiniature();
+        this.#syncRaftWithWorkbench();
+        return null;
+      }
+
+      if (existing) {
+        this.workbenchState[wbTarget] = null;
+        this.#setPlayerHeldMaterial(playerName, existing);
+        this.#refreshWorkbenchMiniature();
+        this.#syncRaftWithWorkbench();
+        return null;
+      }
+    }
+
     return null;
   }
 
-  // Updates room timer, source gem lamp, UFO escape cutscene, watermills, and river shader waves
+  // Updates room timer, workbench previews, docked raft bobbing, watermills, and river waves
   animate(elapsedTime = 0, deltaTime = 0.016) {
     this.elapsedTime = elapsedTime;
 
@@ -884,8 +1113,13 @@ class RiverCrossing extends BaseRoom {
 
     const dt = Math.min(Math.max(deltaTime, 0), 0.05);
     this.updateSourceGemLamp();
+    this.#updateWorkbenchPreviews();
     this.escapeSequence?.update(dt);
     this.waterElapsed += dt;
+
+    if (this.raftState.hasParts && this.raftState.phase === "docked" && this.raftState.group) {
+      this.raftState.group.position.y = DOCK1_RAFT_POS.y + 0.03 * Math.sin(this.waterElapsed * 2.6);
+    }
 
     for (const { wheel, direction } of this.watermills) {
       wheel.rotation.z = direction * this.waterElapsed * 0.6;
@@ -905,13 +1139,8 @@ class RiverCrossing extends BaseRoom {
         const across = uv.getY(i);
         const bankFade = 4 * across * (1 - across);
         const swell = Math.sin(3.2 * (x - distance) + 1.7 * y + phase);
-        const ripple = Math.sin(
-          6.1 * (x - 1.45 * distance) - 4.3 * y - phase,
-        );
-        position.setZ(
-          i,
-          bankFade * bankFade * (0.072 * swell + 0.024 * ripple),
-        );
+        const ripple = Math.sin(6.1 * (x - 1.45 * distance) - 4.3 * y - phase);
+        position.setZ(i, bankFade * bankFade * (0.072 * swell + 0.024 * ripple));
       }
       position.needsUpdate = true;
       mesh.geometry.computeVertexNormals();
