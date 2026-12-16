@@ -6,6 +6,7 @@ import { addOutdoorBackWall, OUTDOOR_DOOR_WIDTH, OUTDOOR_DOOR_HEIGHT } from "./O
 import { addOutdoorForest } from "./OutdoorForest.js";
 import { addMazeStyleDoor } from "./Door.js";
 import { assetLoader } from "../game/core/AssetLoader.js";
+import { logger } from "../website/Logger.js";
 
 const ROOM_W = 26;
 const ROOM_D = 16;
@@ -18,6 +19,10 @@ const SAFE_MAX_TEMP_F = 36;
 const SIM_DURATION_SEC = 6.0;
 const SIM_TOTAL_MINUTES = 60;
 const SIMULATOR_COOP_WINDOW_SEC = 2.0;
+const DOOR_COOP_WINDOW_SEC = 2.0;
+const DOOR_OPEN_DURATION_SEC = 5.0;
+const DOOR_SWING_ANGLE = Math.PI * 0.48;
+const DOOR_SWING_SPEED = 4.5;
 const SHELTER_X = 0;
 const SHELTER_Z = -1;
 const SHELTER_W = 3.6;
@@ -52,10 +57,13 @@ const weave = mat(0x8e7953, { roughness: 1 });
 const seam = mat(0x7d5834, { roughness: 0.95 });
 
 class ClimateChamber extends BaseRoom {
-  // Initializes room state, shelter layer slots, simulator state, and builds the 3D scene
+  // Initializes room state, shelter layer slots, simulator state, room timer, and builds the 3D scene
   constructor(canvasWidth, canvasHeight, timeLimitMinutes = -1) {
     super(canvasWidth, canvasHeight);
     this.roomTimeLimitMinutes = timeLimitMinutes;
+    this.roomTimeLimitSec = timeLimitMinutes > 0 ? timeLimitMinutes * 60 : null;
+    this.roomStartTime = null;
+    this.roomTimedOut = false;
     this.elapsedTime = 0;
     this.victorTemperature = INITIAL_TEMP_F;
     this.ambientTemperature = INITIAL_TEMP_F;
@@ -87,6 +95,12 @@ class ClimateChamber extends BaseRoom {
     };
     this.exitDoor = null;
     this.build();
+  }
+
+  // Updates the room time limit (in minutes, or -1 for unlimited)
+  setTimeLimit(minutes) {
+    this.roomTimeLimitMinutes = minutes;
+    this.roomTimeLimitSec = minutes > 0 ? minutes * 60 : null;
   }
 
   // Constructs the greenhouse environment, Victor, spaced material piles, shelter layers, sensor zones, and exit
@@ -920,6 +934,7 @@ class ClimateChamber extends BaseRoom {
     if (playerName === "player1") {
       // Player 1 manages the Outer Wall (side/back zone) and Roof (front zone)
       const slot = zoneName === "shelter-side-back" ? "outerWall" : "roof";
+      const slotLabel = slot === "outerWall" ? "outer_wall" : "roof";
       const current = this.shelterState[slot];
 
       if (held && WALL_MATERIALS.has(held)) {
@@ -927,6 +942,7 @@ class ClimateChamber extends BaseRoom {
         this.#setHeldMaterial(playerName, null);
         this.#syncShelterVisuals();
         this.#resetSimulationReadout();
+        logger.logAction(`shelter_place_${slotLabel}_${held}`, playerName);
       } else if (!held && current) {
         this.shelterState[slot] = null;
         if (!this.shelterState.outerWall && !this.shelterState.innerWall) {
@@ -935,6 +951,7 @@ class ClimateChamber extends BaseRoom {
         this.#setHeldMaterial(playerName, current);
         this.#syncShelterVisuals();
         this.#resetSimulationReadout();
+        logger.logAction(`shelter_remove_${slotLabel}_${current}`, playerName);
       }
       return;
     }
@@ -947,6 +964,7 @@ class ClimateChamber extends BaseRoom {
         this.#setHeldMaterial(playerName, null);
         this.#syncShelterVisuals();
         this.#resetSimulationReadout();
+        logger.logAction(`shelter_place_inner_wall_${held}`, playerName);
       } else if (!held && current) {
         this.shelterState.innerWall = null;
         if (!this.shelterState.outerWall && !this.shelterState.innerWall) {
@@ -955,6 +973,7 @@ class ClimateChamber extends BaseRoom {
         this.#setHeldMaterial(playerName, current);
         this.#syncShelterVisuals();
         this.#resetSimulationReadout();
+        logger.logAction(`shelter_remove_inner_wall_${current}`, playerName);
       }
       return;
     }
@@ -966,11 +985,13 @@ class ClimateChamber extends BaseRoom {
         this.#setHeldMaterial(playerName, null);
         this.#syncShelterVisuals();
         this.#resetSimulationReadout();
+        logger.logAction("shelter_place_vents_bars", playerName);
       } else if (!held && this.shelterState.vents) {
         this.shelterState.vents = false;
         this.#setHeldMaterial(playerName, "bars");
         this.#syncShelterVisuals();
         this.#resetSimulationReadout();
+        logger.logAction("shelter_remove_vents_bars", playerName);
       }
     }
   }
@@ -1007,6 +1028,7 @@ class ClimateChamber extends BaseRoom {
 
   // Records co-op simulator console presses and starts the frozen 1-hour test when both interact within 2 seconds
   #handleSimulatorInteract(playerName) {
+    logger.logAction("simulator_console_interact", playerName);
     if (this.simulatorState.running) return;
 
     const now = this.elapsedTime;
@@ -1021,10 +1043,11 @@ class ClimateChamber extends BaseRoom {
 
   // Initializes and begins the frozen 1-hour thermal simulation from 32°F at 00:00
   #startSimulation() {
+    const profile = this.#evaluateShelterProfile();
     this.simulatorState.running = true;
     this.simulatorState.status = "running";
     this.simulatorState.simMinutes = 0;
-    this.simulatorState.profile = this.#evaluateShelterProfile();
+    this.simulatorState.profile = profile;
     this.simulatorState.statusMessage = "RUNNING";
     this.simulatorState.interactions.player1 = null;
     this.simulatorState.interactions.player2 = null;
@@ -1033,6 +1056,7 @@ class ClimateChamber extends BaseRoom {
     this.ambientTemperature = INITIAL_TEMP_F;
     this.#updateVictorHeadLight(this.victorTemperature, false);
     this.#updateTemperatureDisplay();
+    logger.logAction(`simulator_started_${profile.outcome}`);
   }
 
   // Formats simulated minutes (0-60) as HH:MM (00:00 to 01:00)
@@ -1084,6 +1108,7 @@ class ClimateChamber extends BaseRoom {
       sim.statusMessage = "FAILED";
       this.#updateVictorHeadLight(this.victorTemperature, false);
       this.#updateTemperatureDisplay();
+      logger.logAction(`simulator_failed_too_cold_${Math.round(this.victorTemperature)}f`);
       return;
     }
 
@@ -1093,6 +1118,7 @@ class ClimateChamber extends BaseRoom {
       sim.statusMessage = "FAILED";
       this.#updateVictorHeadLight(this.victorTemperature, false);
       this.#updateTemperatureDisplay();
+      logger.logAction(`simulator_failed_too_hot_${Math.round(this.victorTemperature)}f`);
       return;
     }
 
@@ -1104,6 +1130,7 @@ class ClimateChamber extends BaseRoom {
       this.puzzleSolved = true;
       this.#updateVictorHeadLight(this.victorTemperature, true);
       this.#updateTemperatureDisplay();
+      logger.logAction(`simulator_succeeded_${Math.round(this.victorTemperature)}f`);
       return;
     }
 
@@ -1243,6 +1270,102 @@ class ClimateChamber extends BaseRoom {
     };
   }
 
+  // Determines whether a player has stepped across the doorway threshold into the rear exit lane
+  #isPlayerPastDoor(player, door) {
+    if (!player?.mesh) return false;
+    const { x, z } = player.mesh.position;
+    return z <= door.z && Math.abs(x - door.x) <= door.width;
+  }
+
+  // Checks whether a player's interaction sensor box overlaps the door backing collider
+  #isPlayerInDoorRange(player, door) {
+    if (!player?.mesh) return false;
+    const zoneHalf = player.zone?.halfExtents?.();
+    const doorHalf = door.backing?.userData?.collider?.halfExtents?.();
+    if (!zoneHalf || !doorHalf) return false;
+
+    const { x, z } = player.mesh.position;
+    return (
+      Math.abs(x - door.x) <= doorHalf.x + zoneHalf.x &&
+      Math.abs(z - door.z) <= doorHalf.z + zoneHalf.z
+    );
+  }
+
+  // Keeps both the Three.js mesh and Rapier kinematic body aligned when nudging a player back
+  #movePlayerTo(player, x, z) {
+    if (!player?.mesh) return;
+    player.mesh.position.set(x, player.mesh.position.y, z);
+    if (player.body) {
+      player.body.setTranslation(player.mesh.position, true);
+      player.body.setNextKinematicTranslation(player.mesh.position);
+    }
+  }
+
+  // Animates the exit door swing, detects when both players cross, and re-locks on timeout
+  #doorIsOpen(door, elapsedTime, deltaTime) {
+    if (!door) return false;
+
+    if (!door.open) {
+      for (const playerKey of ["player1", "player2"]) {
+        const pressedAt = door.interactions[playerKey];
+        if (pressedAt !== null && elapsedTime - pressedAt > DOOR_COOP_WINDOW_SEC) {
+          door.interactions[playerKey] = null;
+        }
+      }
+    }
+
+    const targetAngle = door.open ? DOOR_SWING_ANGLE : 0;
+    if (door.panel) {
+      door.panel.rotation.y = THREE.MathUtils.lerp(
+        door.panel.rotation.y,
+        targetAngle,
+        Math.min(1, deltaTime * DOOR_SWING_SPEED),
+      );
+    }
+
+    if (!door.open) return false;
+
+    const p1Past = this.#isPlayerPastDoor(this.player1, door);
+    const p2Past = this.#isPlayerPastDoor(this.player2, door);
+
+    // Both players walked through the open exit doorway -> return to the Maze
+    if (p1Past && p2Past) {
+      door.used = true;
+      return true;
+    }
+
+    // Timeout reached before both players crossed -> close door, re-lock, and nudge any lone player back
+    if (elapsedTime >= door.closeAtTime) {
+      door.open = false;
+      if (p1Past !== p2Past) {
+        const lonePlayer = p1Past ? this.player1 : this.player2;
+        this.#movePlayerTo(lonePlayer, door.x, door.z + 2.2);
+      }
+      door.backing?.userData?.collider?.setEnabled(true);
+      for (const player of [this.player1, this.player2]) {
+        if (player && this.#isPlayerInDoorRange(player, door) && !player.getInRange().includes("door-exit")) {
+          player.getInRange().push("door-exit");
+        }
+      }
+    }
+
+    return false;
+  }
+
+  // Checks whether the optional room time limit has expired
+  #updateRoomTimer(elapsedTime) {
+    if (this.roomTimeLimitSec === null || this.roomTimedOut) return false;
+    if (this.roomStartTime === null) {
+      this.roomStartTime = elapsedTime;
+      return false;
+    }
+    if (elapsedTime - this.roomStartTime >= this.roomTimeLimitSec) {
+      this.roomTimedOut = true;
+      return true;
+    }
+    return false;
+  }
+
   // Loads and tiles the outdoor grass and stone back-wall textures asynchronously
   #loadTextures() {
     Promise.all([
@@ -1326,7 +1449,7 @@ class ClimateChamber extends BaseRoom {
     this.initInteractables();
   }
 
-  // Handles material pickup, role-split shelter building, and co-op simulator console activation
+  // Handles material pickup, role-split shelter building, co-op simulator activation, and co-op exit door unlock
   interact(playerName, actionType) {
     if (this.simulatorState.running) return null;
 
@@ -1340,6 +1463,35 @@ class ClimateChamber extends BaseRoom {
     const primaryTarget = inRange[0] ?? null;
     if (!primaryTarget) return null;
 
+    // Log and handle co-op exit door presses once the shelter test has succeeded
+    if (inRange.includes("door-exit") && this.exitDoor) {
+      logger.logAction("door_interact_exit", playerName);
+
+      if (!this.puzzleSolved || this.exitDoor.used || this.exitDoor.open) {
+        return null;
+      }
+
+      const now = this.elapsedTime;
+      this.exitDoor.interactions[playerName] = now;
+      const { player1: p1Time, player2: p2Time } = this.exitDoor.interactions;
+
+      if (
+        p1Time !== null &&
+        p2Time !== null &&
+        Math.abs(p1Time - p2Time) <= DOOR_COOP_WINDOW_SEC &&
+        this.player1?.getInRange().includes("door-exit") &&
+        this.player2?.getInRange().includes("door-exit")
+      ) {
+        this.exitDoor.interactions.player1 = null;
+        this.exitDoor.interactions.player2 = null;
+        this.exitDoor.open = true;
+        this.exitDoor.closeAtTime = now + DOOR_OPEN_DURATION_SEC;
+        this.exitDoor.backing?.userData?.collider?.setEnabled(false);
+        logger.logAction("door_unlocked_exit");
+      }
+      return null;
+    }
+
     // Trigger the back-wall 1-hour thermal simulator when standing in its sensor zone
     if (inRange.includes("simulator-console")) {
       this.#handleSimulatorInteract(playerName);
@@ -1350,7 +1502,16 @@ class ClimateChamber extends BaseRoom {
     if (primaryTarget.startsWith("material-")) {
       const materialName = primaryTarget.slice("material-".length);
       const currentHeld = this.heldMaterials[playerName];
-      this.#setHeldMaterial(playerName, currentHeld === materialName ? null : materialName);
+      if (currentHeld === materialName) {
+        this.#setHeldMaterial(playerName, null);
+        logger.logAction(`material_return_${materialName}`, playerName);
+      } else if (currentHeld) {
+        this.#setHeldMaterial(playerName, materialName);
+        logger.logAction(`material_swap_${currentHeld}_to_${materialName}`, playerName);
+      } else {
+        this.#setHeldMaterial(playerName, materialName);
+        logger.logAction(`material_pickup_${materialName}`, playerName);
+      }
       return null;
     }
 
@@ -1363,9 +1524,13 @@ class ClimateChamber extends BaseRoom {
     return null;
   }
 
-  // Updates player movement (frozen during simulation), placement previews, and fast-forward thermal test
+  // Updates room timer, player movement (frozen during simulation), placement previews, simulation, and exit door
   animate(elapsedTime, deltaTime, inputs) {
     this.elapsedTime = elapsedTime;
+
+    if (this.#updateRoomTimer(elapsedTime)) {
+      return { switchRoom: "maze" };
+    }
 
     if (!this.simulatorState.running && inputs?.movements) {
       this.movePlayers(deltaTime, inputs.movements);
@@ -1373,6 +1538,11 @@ class ClimateChamber extends BaseRoom {
 
     this.#updatePlacementPreviews(elapsedTime);
     this.#stepSimulation(deltaTime);
+
+    if (this.#doorIsOpen(this.exitDoor, elapsedTime, deltaTime)) {
+      return { switchRoom: "maze" };
+    }
+    
     return null;
   }
 }
