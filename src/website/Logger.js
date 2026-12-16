@@ -144,8 +144,8 @@ class Logger {
     }
 
     async logAction(
-        player = "player1",
         actionName,
+        player = "player1",
         roomName = this.currentRoom,
     ) {
         try {

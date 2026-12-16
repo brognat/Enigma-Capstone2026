@@ -89,7 +89,7 @@ function setChatOpen(companion, isOpen) {
   openCompanion = isOpen ? companion : null;
 
   if (wasOpen !== isOpen) {
-    logger.logAction("player1", isOpen ? "chat_opened" : "chat_closed");
+    logger.logAction(isOpen ? "chat_opened" : "chat_closed", "player1");
   }
 
   if (isOpen) {
