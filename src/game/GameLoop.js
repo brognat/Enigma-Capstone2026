@@ -146,18 +146,6 @@ class GameLoop {
         this.resizeObserver = new ResizeObserver(() => this.onResize());
         this.resizeObserver.observe(this.root);
 
-        // TODO: Remove once Flask is implemented
-        const finishEl = document.getElementById("finish-room");
-        if (finishEl) {
-            finishEl.addEventListener("click", async (event) => {
-                event.preventDefault();
-                await logger.endSession();
-                setTimeout(() => {
-                    window.location.assign(finishEl.href);
-                }, 3000);
-            });
-        }
-
         this.addEventListeners();
         this.loadRooms();
     }
@@ -172,11 +160,6 @@ class GameLoop {
         const titleEl = document.getElementById("room-title");
         if (titleEl) {
             titleEl.textContent = config.title;
-        }
-
-        const finishEl = document.getElementById("finish-room");
-        if (finishEl) {
-            finishEl.href = config.slug === "maze" ? "./complete.html" : "./game.html";
         }
 
         const hudEl = document.getElementById("hud");
@@ -312,12 +295,6 @@ class GameLoop {
         window.addEventListener('keydown', (event) => {
             const tag = event.target?.tagName;
             if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT') return;
-
-            // Room switching keybinds (1-5)
-            if (!event.repeat && ROOM_KEYBINDS[event.key]) {
-                this.switchRoom(ROOM_KEYBINDS[event.key]);
-                return;
-            }
 
             // Movement input for player 1
             if (event.key === 'w') this.movement1.forward = 1;

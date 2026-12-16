@@ -7,9 +7,8 @@ export function addOutdoorBackWall(
   scene,
   stoneTexture,
   tiledTexture,
-  { roomWidth, wallHeight, backZ, includeDoor = true },
+  { roomWidth, wallHeight, backZ, includeDoor = true, hasDoorway = true },
 ) {
-  const sideWidth = (roomWidth - OUTDOOR_DOOR_WIDTH) / 2;
   const addWall = (width, height, x, y) => {
     const mesh = new THREE.Mesh(
       new THREE.PlaneGeometry(width, height),
@@ -25,10 +24,16 @@ export function addOutdoorBackWall(
     mesh.userData.physics = { mass: 0, restitution: 0 };
     scene.add(mesh);
   };
-  addWall(sideWidth, wallHeight, -(OUTDOOR_DOOR_WIDTH + sideWidth) / 2, wallHeight / 2);
-  addWall(sideWidth, wallHeight, (OUTDOOR_DOOR_WIDTH + sideWidth) / 2, wallHeight / 2);
-  addWall(OUTDOOR_DOOR_WIDTH, wallHeight - OUTDOOR_DOOR_HEIGHT, 0,
-    (wallHeight + OUTDOOR_DOOR_HEIGHT) / 2);
+
+  if (hasDoorway) {
+    const sideWidth = (roomWidth - OUTDOOR_DOOR_WIDTH) / 2;
+    addWall(sideWidth, wallHeight, -(OUTDOOR_DOOR_WIDTH + sideWidth) / 2, wallHeight / 2);
+    addWall(sideWidth, wallHeight, (OUTDOOR_DOOR_WIDTH + sideWidth) / 2, wallHeight / 2);
+    addWall(OUTDOOR_DOOR_WIDTH, wallHeight - OUTDOOR_DOOR_HEIGHT, 0,
+      (wallHeight + OUTDOOR_DOOR_HEIGHT) / 2);
+  } else {
+    addWall(roomWidth, wallHeight, 0, wallHeight / 2);
+  }
 
   const roofDepth = 4;
   const roofThickness = 0.2;
@@ -95,7 +100,7 @@ export function addOutdoorBackWall(
     scene.add(sideLip);
   }
 
-  if (includeDoor) {
+  if (hasDoorway && includeDoor) {
     const doorWidth = OUTDOOR_DOOR_WIDTH;
     const doorHeight = OUTDOOR_DOOR_HEIGHT;
     const wood = new THREE.MeshStandardMaterial({ color: 0x654229, roughness: 0.85 });
