@@ -2,8 +2,6 @@ import os
 import chromadb
 from dotenv import load_dotenv
 from sentence_transformers import SentenceTransformer
-import getpass
-import traceback
 from openai import OpenAI
 
 load_dotenv()  # Load environment variables from .env file
@@ -343,36 +341,3 @@ def initialize_ai():
         persist_path=CHROMA_DIR,
     )
     return client, collection
-
-
-if __name__ == "__main__":
-    TEST_MODE = "socratic"  # Change to "full" or "none" to test another mode
-    TEST_ROOM = "Resonance Lab"  # Change to test another room
-
-    client, collection = initialize_ai()
-    print(f"Stored {collection.count()} chunks in ChromaDB.")
-
-    start_session("local-test", TEST_MODE)
-    print(f"Session started in {TEST_MODE} mode.\n")
-
-    while True:
-        query = input("Question: ").strip()
-        if not query:
-            break
-
-        try:
-            answer = handle_message(
-                client,
-                collection,
-                "local-test",
-                query,
-                TEST_ROOM,
-            )
-            print(f"\nAnswer: {answer}")
-        except Exception as e:
-            traceback.print_exc()
-            print(f"Error calling the Groq API: {e}")
-            response = getattr(e, "response", None)
-            response_text = getattr(response, "text", None)
-            if response_text:
-                print(response_text)
