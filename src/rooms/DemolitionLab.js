@@ -9,10 +9,15 @@ const FLOOR_TILE_H = 1.5;
 const BACK_Z = -ROOM_D / 2;
 const RAIL_Y = 4, RAIL_Z = -3.5;
 const CRANE_HOME_X = -9;
+const CRANE_LOAD_TOLERANCE = 1.1;
+const BALL_R = 0.5;
+const STAGED_BALL_Y = 1.5;
+const DEFAULT_CHAIN_LENGTH = 1.1;
+const CHAIN_LINK_PITCH = 0.11;
 const CTRL_X = -5.5, CTRL_Z = 0.5;
 const RESET_X = -5.3, RESET_Z = 3.5;
 const TABLE_X = 6.5, TABLE_Z = 3.5;
-const TABLE_W = 8.2, TABLE_D = 1.8;
+const TABLE_W = 7.8, TABLE_D = 1.8;
 const MATERIAL_SPACING = 2.2;
 const EX_X0 = 6, EX_X1 = ROOM_W / 2;
 const EX_Z0 = BACK_Z, EX_Z1 = -1.5;
@@ -34,6 +39,10 @@ class DemolitionLab extends BaseRoom {
         this.wallChunks = [];
         this.materials = [];
         this.exitDoor = null;
+        this.stagedMaterial = null;
+        this.chainedMaterial = null;
+        this.chainLength = DEFAULT_CHAIN_LENGTH;
+        this.swingAngle = 0;
         this.build();
     }
 
@@ -90,7 +99,7 @@ class DemolitionLab extends BaseRoom {
             this.#box(0.4, 0.5, 0.6, v(x, RAIL_Y, RAIL_Z), steel);
         }
 
-        // Crane trolley, hoist, chain links, and empty hook starting over the loading station
+        // Crane trolley, hoist, chain links, and coupling ring (hidden until a ball is chained)
         const craneZ = RAIL_Z;
         this.crane = new THREE.Group();
         this.scene.add(this.crane);
@@ -107,7 +116,6 @@ class DemolitionLab extends BaseRoom {
         this.boom.userData.noPlayerCollision = true;
         delete this.boom.userData.physics;
 
-        const BALL_R = 0.5, BALL_Y = 1.5;
         const chainMaterial = mat(0xb7c2cf, { metalness: 0.8, roughness: 0.3 });
         const linkGeometry = new THREE.TorusGeometry(0.08, 0.02, 8, 16);
         this.cable = new THREE.Group();
@@ -121,31 +129,30 @@ class DemolitionLab extends BaseRoom {
         }
         this.scene.add(this.cable);
 
-        // Hook ring at the end of the chain and wrecking ball mesh (hidden until a material is staged/chained)
         this.hook = new THREE.Mesh(new THREE.TorusGeometry(0.14, 0.035, 10, 20), darkSteel);
-        this.hook.position.set(CRANE_HOME_X, RAIL_Y - 1.85, craneZ);
         this.hook.castShadow = true;
+        this.hook.visible = false;
         this.hook.userData.noPlayerCollision = true;
         this.scene.add(this.hook);
 
         this.ball = new THREE.Mesh(new THREE.SphereGeometry(BALL_R, 32, 24), mat(0x2a2a2e, { metalness: 0.7, roughness: 0.35 }));
-        this.ball.position.set(CRANE_HOME_X, BALL_Y, craneZ);
+        this.ball.position.set(CRANE_HOME_X, STAGED_BALL_Y, craneZ);
         this.ball.castShadow = true;
         this.ball.visible = false;
         this.ball.userData.noPlayerCollision = true;
         this.scene.add(this.ball);
 
-        // Crane operator console with glowing screen and dedicated interactable collider
+        // Crane operator console with status screen (red when unchained, blue when chained)
         this.controlPosition = v(CTRL_X, 0, CTRL_Z);
         const consoleBody = this.#box(1.1, 0.6, 0.7, v(CTRL_X, 1.1, CTRL_Z), mat(0xdcdcdc));
         delete consoleBody.userData.physics;
-        const screen = new THREE.Mesh(
+        this.consoleScreen = new THREE.Mesh(
             new THREE.PlaneGeometry(0.8, 0.3),
-            new THREE.MeshStandardMaterial({ color: 0x3b82f6, emissive: 0x1d4ed8, emissiveIntensity: 0.6 }),
+            new THREE.MeshStandardMaterial({ color: 0xef4444, emissive: 0xb91c1c, emissiveIntensity: 0.6 }),
         );
-        screen.rotation.x = -Math.PI / 2;
-        screen.position.set(CTRL_X, 1.41, CTRL_Z);
-        this.scene.add(screen);
+        this.consoleScreen.rotation.x = -Math.PI / 2;
+        this.consoleScreen.position.set(CTRL_X, 1.41, CTRL_Z);
+        this.scene.add(this.consoleScreen);
         for (const dx of [-0.4, 0.4]) {
             for (const dz of [-0.25, 0.25]) {
                 this.#box(0.08, 0.8, 0.08, v(CTRL_X + dx, 0.4, CTRL_Z + dz), darkSteel);
@@ -153,6 +160,8 @@ class DemolitionLab extends BaseRoom {
         }
         const consoleHitbox = this.#createHitbox(1.3, 1.6, 0.9, v(CTRL_X, 0.8, CTRL_Z), "crane-console-hitbox");
         this.registerInteractable(consoleHitbox, "crane-console");
+
+        this.#updateCraneRig();
 
         // Crane loading station table beneath the crane's left home position
         this.loadingStationPosition = v(CRANE_HOME_X, 0, RAIL_Z);
@@ -193,9 +202,9 @@ class DemolitionLab extends BaseRoom {
         const resetHitbox = this.#createHitbox(1.5, 1.0, 1.5, v(RESET_X, 0.5, RESET_Z), "reset-wall-hitbox");
         this.registerInteractable(resetHitbox, "reset-wall");
 
-        // Wide materials table spacing cubes 2.2 units apart so adjacent interaction zones never overlap
+        // Materials table trimmed to the outer cubes so the end materials can also be reached from the sides
         this.#box(TABLE_W, 0.2, TABLE_D, v(TABLE_X, 1, TABLE_Z), mat(0x7a5230));
-        for (const dx of [-(TABLE_W / 2 - 0.3), TABLE_W / 2 - 0.3]) {
+        for (const dx of [-(TABLE_W / 2 - 0.25), TABLE_W / 2 - 0.25]) {
             for (const dz of [-(TABLE_D / 2 - 0.2), TABLE_D / 2 - 0.2]) {
                 this.#box(0.2, 1, 0.2, v(TABLE_X + dx, 0.5, TABLE_Z + dz), mat(0x5a3b20));
             }
@@ -214,7 +223,7 @@ class DemolitionLab extends BaseRoom {
             const cube = this.#box(0.8, 0.8, 0.8, v(x, 1.5, TABLE_Z), material);
             delete cube.userData.physics;
 
-            const hitbox = this.#createHitbox(0.75, 1.6, TABLE_D + 0.4, v(x, 0.8, TABLE_Z), `material-${slug}-hitbox`);
+            const hitbox = this.#createHitbox(0.85, 1.6, TABLE_D + 0.4, v(x, 0.8, TABLE_Z), `material-${slug}-hitbox`);
             this.registerInteractable(hitbox, `material-${slug}`, true);
 
             this.materials.push({
@@ -425,7 +434,120 @@ class DemolitionLab extends BaseRoom {
         this.initInteractables();
     }
 
+    // Updates the boom, dynamic chain links, hook, console screen color, and wrecking ball transforms
+    #updateCraneRig() {
+        if (!this.crane || !this.boom || !this.cable || !this.hook || !this.ball) return;
+
+        const hasChainedBall = Boolean(this.chainedMaterial);
+        this.hook.visible = hasChainedBall;
+
+        if (this.consoleScreen?.material) {
+            this.consoleScreen.material.color.setHex(hasChainedBall ? 0x3b82f6 : 0xef4444);
+            this.consoleScreen.material.emissive.setHex(hasChainedBall ? 0x1d4ed8 : 0xb91c1c);
+        }
+
+        const anchorX = this.crane.position.x;
+        const anchorY = RAIL_Y - 0.95;
+        const anchorZ = RAIL_Z;
+        this.boom.position.set(anchorX, anchorY, anchorZ);
+
+        const dirX = Math.sin(this.swingAngle);
+        const dirY = -Math.cos(this.swingAngle);
+        const hookX = anchorX + dirX * this.chainLength;
+        const hookY = anchorY + dirY * this.chainLength;
+        this.hook.position.set(hookX, hookY, anchorZ);
+        this.hook.rotation.z = this.swingAngle;
+
+        const links = this.cable.children;
+        const visibleCount = Math.min(
+            links.length,
+            Math.max(2, Math.round(this.chainLength / CHAIN_LINK_PITCH)),
+        );
+        for (let i = 0; i < links.length; i++) {
+            const link = links[i];
+            if (i >= visibleCount) {
+                link.visible = false;
+                continue;
+            }
+            link.visible = true;
+            const t = (i + 0.5) / visibleCount;
+            link.position.set(
+                anchorX + dirX * this.chainLength * t,
+                anchorY + dirY * this.chainLength * t,
+                anchorZ,
+            );
+            link.rotation.z = this.swingAngle;
+        }
+
+        if (this.chainedMaterial) {
+            this.ball.visible = true;
+            this.ball.material = this.chainedMaterial.material;
+            const attachDist = this.chainLength + BALL_R - 0.06;
+            this.ball.position.set(
+                anchorX + dirX * attachDist,
+                anchorY + dirY * attachDist,
+                anchorZ,
+            );
+            this.ball.rotation.z = this.swingAngle;
+        } else if (this.stagedMaterial) {
+            this.ball.visible = true;
+            this.ball.material = this.stagedMaterial.material;
+            this.ball.position.set(CRANE_HOME_X, STAGED_BALL_Y, RAIL_Z);
+            this.ball.rotation.set(0, 0, 0);
+        } else {
+            this.ball.visible = false;
+        }
+    }
+
+    // Handles material staging/swapping onto the loading cradle and crane-proximity chaining or dismounting
+    interact(playerName, actionType) {
+        const isValidAction =
+            (playerName === "player1" && actionType === 0) ||
+            (playerName === "player2" && actionType === 1);
+        if (!isValidAction) return null;
+
+        const player = playerName === "player1" ? this.player1 : this.player2;
+        const inRange = player?.getInRange() ?? [];
+
+        // Stage or swap a material onto the loading station cradle whenever no ball is attached to the crane
+        const materialTarget = inRange.find((name) => name.startsWith("material-"));
+        if (materialTarget && !this.chainedMaterial) {
+            const entry = this.materials.find((m) => `material-${m.name}` === materialTarget);
+            if (entry && entry !== this.stagedMaterial) {
+                if (this.stagedMaterial) {
+                    this.stagedMaterial.cube.visible = true;
+                }
+                this.stagedMaterial = entry;
+                entry.cube.visible = false;
+                this.#updateCraneRig();
+            }
+            return null;
+        }
+
+        // Attach a staged ball onto the hook or dismount an attached ball back onto the loading cradle
+        if (inRange.includes("loading-station")) {
+            const craneAtLoader = Math.abs(this.crane.position.x - CRANE_HOME_X) <= CRANE_LOAD_TOLERANCE;
+            if (!craneAtLoader) return null;
+
+            if (this.stagedMaterial && !this.chainedMaterial) {
+                this.chainedMaterial = this.stagedMaterial;
+                this.stagedMaterial = null;
+                this.#updateCraneRig();
+            } else if (this.chainedMaterial) {
+                this.stagedMaterial = this.chainedMaterial;
+                this.chainedMaterial = null;
+                this.#updateCraneRig();
+            }
+            return null;
+        }
+
+        return null;
+    }
+
+    // Updates dynamic crane chain visuals each frame
     animate(elapsedTime, deltaTime, inputs) {
+        this.#updateCraneRig();
+
         // Temporary debug wireframe in animate() — shows all active Rapier colliders in this.world
         if (this.physicsEngine?.world) {
             if (!this.debugLines) {
