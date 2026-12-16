@@ -500,10 +500,10 @@ class ResonanceLab extends BaseRoom {
         const otherPlayer = playerName === "player1" ? "player2" : "player1";
         const inRange = player?.getInRange() ?? [];
 
-        // Lock into an adjustment station if one is in range and unoccupied
+        // Lock into an adjustment station only when it is in range, unoccupied, and no sound pulse is active
         const station = inRange.find((name) => STATION_IDS.has(name));
         if (station) {
-            if (this.lockedStations[otherPlayer] === station) return null;
+            if (this.playing || this.lockedStations[otherPlayer] === station) return null;
             this.lockedStations[playerName] = station;
             return null;
         }
@@ -528,6 +528,8 @@ class ResonanceLab extends BaseRoom {
             ) {
                 this.padInteractions.player1 = null;
                 this.padInteractions.player2 = null;
+                this.lockedStations.player1 = null;
+                this.lockedStations.player2 = null;
                 this.playing = true;
                 this.playRemainingSec = PLAY_PULSE_DURATION_SEC;
             }
@@ -544,9 +546,9 @@ class ResonanceLab extends BaseRoom {
         });
     }
 
-    // Routes directional inputs from locked-in players to adjust water amplitude or string frequency
+    // Routes directional inputs from locked-in players to adjust water amplitude or string frequency while idle
     #updateStationControls(deltaTime, inputs) {
-        if (!inputs) return;
+        if (!inputs || this.playing) return;
 
         const playerInputs = {
             player1: inputs.movement1,
