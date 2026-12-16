@@ -222,7 +222,7 @@ class Logger {
         */
     }
 
-    async logAction(player = "player1", actionName, roomName = this.currentRoom) {
+    async logAction(actionName, player = "player1", roomName = this.currentRoom) {
         if (this.sessionId === null) {
             await this.initSession();
         }
