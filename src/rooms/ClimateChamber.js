@@ -68,6 +68,7 @@ class ClimateChamber extends BaseRoom {
     this.victorTemperature = INITIAL_TEMP_F;
     this.ambientTemperature = INITIAL_TEMP_F;
     this.puzzleSolved = false;
+    this.shelterWallColliders = null;
     this.shelterState = {
       outerWall: null,
       innerWall: null,
@@ -732,6 +733,52 @@ class ClimateChamber extends BaseRoom {
     this.#syncShelterVisuals();
   }
 
+  // Creates four toggleable Rapier colliders along the shelter perimeter so walls block player movement
+  #buildShelterWallColliders() {
+    const RAPIER = this.physicsEngine.RAPIER;
+    const halfW = SHELTER_W / 2;
+    const halfD = SHELTER_D / 2;
+    const halfH = SHELTER_H / 2;
+    const halfThick = 0.09;
+    const hasWall = Boolean(this.shelterState.outerWall || this.shelterState.innerWall);
+
+    const wallSpecs = [
+      [halfThick, halfH, halfD + halfThick, SHELTER_X - halfW, halfH, SHELTER_Z],
+      [halfThick, halfH, halfD + halfThick, SHELTER_X + halfW, halfH, SHELTER_Z],
+      [halfW + halfThick, halfH, halfThick, SHELTER_X, halfH, SHELTER_Z - halfD],
+      [halfW + halfThick, halfH, halfThick, SHELTER_X, halfH, SHELTER_Z + halfD],
+    ];
+
+    this.shelterWallColliders = wallSpecs.map(([hx, hy, hz, x, y, z]) => {
+      const collider = this.physicsEngine.world.createCollider(
+        RAPIER.ColliderDesc.cuboid(hx, hy, hz).setTranslation(x, y, z),
+      );
+      collider.setEnabled(hasWall);
+      return collider;
+    });
+  }
+
+  // Checks whether a player's body overlaps the shelter interior or perimeter wall footprint
+  #isPlayerInsideShelter(player) {
+    if (!player?.mesh) return false;
+    const half = player.collider?.halfExtents?.();
+    const playerHalfX = (half?.x ?? 0.3) + 0.02;
+    const playerHalfZ = (half?.z ?? 0.3) + 0.02;
+    const wallHalfThick = 0.09;
+    const maxDx = SHELTER_W / 2 + wallHalfThick + playerHalfX;
+    const maxDz = SHELTER_D / 2 + wallHalfThick + playerHalfZ;
+    const { x, z } = player.mesh.position;
+    return Math.abs(x - SHELTER_X) < maxDx && Math.abs(z - SHELTER_Z) < maxDz;
+  }
+
+  // Returns true if either player is inside the shelter so walls cannot be built around them
+  #isShelterOccupied() {
+    return (
+      this.#isPlayerInsideShelter(this.player1) ||
+      this.#isPlayerInsideShelter(this.player2)
+    );
+  }
+
   // Creates transparent red (Player 1) and blue (Player 2) placeholder ghosts for placing and removing shelter parts
   #buildPlacementPreviews() {
     this.previewMaterials = {
@@ -811,18 +858,20 @@ class ClimateChamber extends BaseRoom {
     const p2Held = this.heldMaterials.player2;
     const { outerWall, innerWall, roof, vents } = this.shelterState;
     const hasWall = Boolean(outerWall || innerWall);
+    const occupied = this.#isShelterOccupied();
 
-    const p1CanPlace = Boolean(p1Held && WALL_MATERIALS.has(p1Held));
+    const p1CanPlaceOuter = Boolean(p1Held && WALL_MATERIALS.has(p1Held) && !occupied);
+    const p1CanPlaceRoof = Boolean(p1Held && WALL_MATERIALS.has(p1Held));
     const p1Empty = !p1Held;
-    const p2CanPlaceWall = Boolean(p2Held && WALL_MATERIALS.has(p2Held));
+    const p2CanPlaceWall = Boolean(p2Held && WALL_MATERIALS.has(p2Held) && !occupied);
     const p2CanPlaceBars = p2Held === "bars" && !vents && hasWall;
     const p2Empty = !p2Held;
 
     this.placementPreviews.outerWall.visible =
-      p1PrimaryZone === "shelter-side-back" && (p1CanPlace || (p1Empty && Boolean(outerWall)));
+      p1PrimaryZone === "shelter-side-back" && (p1CanPlaceOuter || (p1Empty && Boolean(outerWall)));
 
     this.placementPreviews.roof.visible =
-      p1PrimaryZone === "shelter-front" && (p1CanPlace || (p1Empty && Boolean(roof)));
+      p1PrimaryZone === "shelter-front" && (p1CanPlaceRoof || (p1Empty && Boolean(roof)));
 
     this.placementPreviews.innerWall.visible =
       p2PrimaryZone === "shelter-front" && (p2CanPlaceWall || (p2Empty && Boolean(innerWall)));
@@ -835,10 +884,18 @@ class ClimateChamber extends BaseRoom {
     this.previewMaterials.player2.opacity = pulse;
   }
 
-  // Updates visibility, vent-gap panel splits, and material swatches of all shelter layers from shelterState
+  // Updates visibility, vent-gap panel splits, material swatches, and solid wall colliders from shelterState
   #syncShelterVisuals() {
     const { outerWall, innerWall, roof, vents } = this.shelterState;
     const hasVents = Boolean(vents);
+    const hasWall = Boolean(outerWall || innerWall);
+
+    if (this.shelterWallColliders) {
+      for (const collider of this.shelterWallColliders) {
+        collider.setEnabled(hasWall);
+      }
+      this.physicsEngine?.world?.updateSceneQueries?.();
+    }
 
     const syncWallLayer = (layer, materialKey) => {
       layer.group.visible = Boolean(materialKey);
@@ -938,6 +995,7 @@ class ClimateChamber extends BaseRoom {
       const current = this.shelterState[slot];
 
       if (held && WALL_MATERIALS.has(held)) {
+        if (slot === "outerWall" && this.#isShelterOccupied()) return;
         this.shelterState[slot] = held;
         this.#setHeldMaterial(playerName, null);
         this.#syncShelterVisuals();
@@ -960,6 +1018,7 @@ class ClimateChamber extends BaseRoom {
     if (zoneName === "shelter-front") {
       const current = this.shelterState.innerWall;
       if (held && WALL_MATERIALS.has(held)) {
+        if (this.#isShelterOccupied()) return;
         this.shelterState.innerWall = held;
         this.#setHeldMaterial(playerName, null);
         this.#syncShelterVisuals();
@@ -1435,10 +1494,12 @@ class ClimateChamber extends BaseRoom {
     this.setPlayer2(Player.withModel(mesh2, "player2", 0x287bd1));
   }
 
-  // Attaches Rapier physics, character controller, and queued interactable sensors/colliders
+  // Attaches Rapier physics, character controller, shelter wall colliders, and queued interactable sensors
   enablePhysics(physicsEngine) {
     this.physicsEngine = physicsEngine;
     this.physicsEngine.addScene(this.scene);
+
+    this.#buildShelterWallColliders();
 
     this.player1.enablePhysics(this.physicsEngine);
     this.player2.enablePhysics(this.physicsEngine);
@@ -1542,7 +1603,7 @@ class ClimateChamber extends BaseRoom {
     if (this.#doorIsOpen(this.exitDoor, elapsedTime, deltaTime)) {
       return { switchRoom: "maze" };
     }
-    
+
     return null;
   }
 }
