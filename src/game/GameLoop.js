@@ -143,6 +143,9 @@ class GameLoop {
         logger.setClock(() => this.timer.getElapsed());
         logger.initSession();
 
+        this.resizeObserver = new ResizeObserver(() => this.onResize());
+        this.resizeObserver.observe(this.root);
+
         // TODO: Remove once Flask is implemented
         const finishEl = document.getElementById("finish-room");
         if (finishEl) {
@@ -354,8 +357,9 @@ class GameLoop {
     }
 
     onResize() {
-        const width = this.root.clientWidth;
-        const height = this.root.clientHeight;
+        const width = Math.max(this.root.clientWidth, 1);
+        const height = Math.max(this.root.clientHeight, 1);
+        this.renderer.setPixelRatio(window.devicePixelRatio);
         this.renderer.setSize(width, height, false);
         if (this.room) {
             this.room.onResize(width, height);
@@ -415,6 +419,12 @@ class GameLoop {
         }
         this.scene = room.getScene();
         this.camera = room.getCamera();
+
+        // Sync incoming room to current game-root size
+        room.onResize(
+            Math.max(this.root.clientWidth, 1),
+            Math.max(this.root.clientHeight, 1),
+        );
 
         const { player1, player2 } = room.getPlayers();
         this.player1 = player1;
