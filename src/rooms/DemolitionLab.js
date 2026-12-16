@@ -9,11 +9,20 @@ const FLOOR_TILE_H = 1.5;
 const BACK_Z = -ROOM_D / 2;
 const RAIL_Y = 4, RAIL_Z = -3.5;
 const CRANE_HOME_X = -9;
+const CRANE_MIN_X = -11.2, CRANE_MAX_X = 4.6;
 const CRANE_LOAD_TOLERANCE = 1.1;
-const BALL_R = 0.5;
-const STAGED_BALL_Y = 1.5;
+const CRANE_MOVE_SPEED = 4.8;
+const CRANE_ACCEL = 18;
+const CHAIN_ADJUST_SPEED = 1.15;
+const MIN_CHAIN_LENGTH = 0.45, MAX_CHAIN_LENGTH = 2.05;
 const DEFAULT_CHAIN_LENGTH = 1.1;
 const CHAIN_LINK_PITCH = 0.11;
+const BALL_R = 0.5;
+const STAGED_BALL_Y = 1.5;
+const PENDULUM_GRAVITY = 16;
+const PENDULUM_DAMPING = 0.55;
+const MAX_SWING_ANGLE = 0.95;
+const MIN_BREAK_SPEED = 3.1;
 const CTRL_X = -5.5, CTRL_Z = 0.5;
 const RESET_X = -5.3, RESET_Z = 3.5;
 const TABLE_X = 6.5, TABLE_Z = 3.5;
@@ -23,6 +32,7 @@ const EX_X0 = 6, EX_X1 = ROOM_W / 2;
 const EX_Z0 = BACK_Z, EX_Z1 = -1.5;
 const WALL_CHUNK_NAMES = ["bottom", "middle", "top"];
 const WALL_CHUNK_H = 0.85;
+const WALL_HALF_THICKNESS = 0.2;
 const EXIT_DOOR_W = 1.6, EXIT_DOOR_H = 2.2;
 const EXIT_GUIDE_DEPTH = 3;
 
@@ -41,8 +51,15 @@ class DemolitionLab extends BaseRoom {
         this.exitDoor = null;
         this.stagedMaterial = null;
         this.chainedMaterial = null;
+        this.craneOperator = null;
+        this.trolleyVelX = 0;
         this.chainLength = DEFAULT_CHAIN_LENGTH;
         this.swingAngle = 0;
+        this.swingVel = 0;
+        this.wallImpactCooldown = 0;
+        this.resetButtonTimer = 0;
+        this.ballShards = null;
+        this.shardTime = 0;
         this.build();
     }
 
@@ -279,7 +296,7 @@ class DemolitionLab extends BaseRoom {
         this.structureWall = this.#box(exW, 1.6, 0.3, v(exCx, 0.8, EX_Z1), this.createStoneMaterial(exW, 1.6));
         this.structureWall.userData.demolitionStructure = true;
 
-        // Three stacked red wall chunks (bottom, middle, top) with visible horizontal seam strips
+        // Three stacked red wall chunks (bottom, middle, top); Rapier colliders are attached in enablePhysics()
         const wallMat = mat(0xd9444a);
         const seamMat = mat(0x520d11);
 
@@ -300,21 +317,15 @@ class DemolitionLab extends BaseRoom {
             }
 
             this.scene.add(group);
-            const hitbox = this.addStaticBoxCollider(
-                0.4,
-                WALL_CHUNK_H,
-                exD,
-                v(EX_X0, homeY, exCz),
-                0,
-                `wall-chunk-${name}`,
-            );
 
             return {
                 name,
                 index,
                 group,
-                hitbox,
+                body: null,
+                collider: null,
                 homePos: v(EX_X0, homeY, exCz),
+                depth: exD,
                 intact: true,
                 tumbled: false,
             };
@@ -424,6 +435,25 @@ class DemolitionLab extends BaseRoom {
         this.physicsEngine = physicsEngine;
         this.physicsEngine.addScene(this.scene);
 
+        // Create direct Rapier bodies & colliders for the 3 wall chunks so we can toggle and reposition them
+        const RAPIER = this.physicsEngine.RAPIER;
+        for (const chunk of this.wallChunks) {
+            const bodyDesc = RAPIER.RigidBodyDesc.kinematicPositionBased().setTranslation(
+                chunk.homePos.x,
+                chunk.homePos.y,
+                chunk.homePos.z,
+            );
+            const body = this.physicsEngine.world.createRigidBody(bodyDesc);
+            const colliderDesc = RAPIER.ColliderDesc.cuboid(
+                WALL_HALF_THICKNESS,
+                WALL_CHUNK_H / 2,
+                chunk.depth / 2,
+            );
+            const collider = this.physicsEngine.world.createCollider(colliderDesc, body);
+            chunk.body = body;
+            chunk.collider = collider;
+        }
+
         this.player1.enablePhysics(this.physicsEngine);
         this.player2.enablePhysics(this.physicsEngine);
 
@@ -432,6 +462,264 @@ class DemolitionLab extends BaseRoom {
 
         // Initialize all interactables queued during build()
         this.initInteractables();
+    }
+
+    // Freezes movement for the player currently operating the crane console
+    movePlayers(deltaTime, movements) {
+        super.movePlayers(deltaTime, {
+            movement1: this.craneOperator === "player1" ? { forward: 0, right: 0 } : movements.movement1,
+            movement2: this.craneOperator === "player2" ? { forward: 0, right: 0 } : movements.movement2,
+        });
+    }
+
+    // Syncs a wall chunk's Rapier collider and kinematic rigid body with its transform and active state
+    #syncChunkPhysics(chunk, enabled, pos = chunk.homePos, rotZ = 0) {
+        if (!chunk?.collider || !chunk?.body) return;
+        const quat = new THREE.Quaternion().setFromEuler(new THREE.Euler(0, 0, rotZ));
+
+        chunk.collider.setEnabled(enabled);
+        chunk.body.setTranslation(pos, true);
+        chunk.body.setRotation(quat, true);
+        chunk.body.setNextKinematicTranslation(pos);
+        chunk.body.setNextKinematicRotation(quat);
+        this.physicsEngine?.world?.updateSceneQueries();
+    }
+
+    // Removes a single wall chunk from the scene and disables its physics barrier
+    #destroyChunk(chunk) {
+        if (!chunk || !chunk.intact) return;
+        chunk.intact = false;
+        chunk.tumbled = false;
+        chunk.group.visible = false;
+        this.#syncChunkPhysics(chunk, false);
+    }
+
+    // Topples all remaining intact chunks forward (+X) onto the floor without restoring broken chunks
+    #tumbleWall() {
+        const remainingChunks = this.wallChunks.filter((chunk) => chunk.intact);
+        if (remainingChunks.length === 0) return;
+
+        remainingChunks.forEach((chunk, stackIndex) => {
+            chunk.tumbled = true;
+            const fallenPos = v(
+                EX_X0 + 0.55 + stackIndex * 0.3,
+                0.22 + stackIndex * 0.36,
+                chunk.homePos.z,
+            );
+            const fallenRotZ = -Math.PI / 2 + 0.08 * (stackIndex + 1);
+            chunk.group.position.copy(fallenPos);
+            chunk.group.rotation.set(0, 0, fallenRotZ);
+            this.#syncChunkPhysics(chunk, true, fallenPos, fallenRotZ);
+        });
+    }
+
+    // Spawns short-lived glass fragments when the glass wrecking ball shatters on impact
+    #spawnGlassBallShards(impactPos, material) {
+        if (this.ballShards) {
+            for (const shard of this.ballShards.children) shard.geometry.dispose();
+            this.ballShards.removeFromParent();
+        }
+
+        this.ballShards = new THREE.Group();
+        this.ballShards.userData.noPlayerCollision = true;
+        this.ballShards.position.copy(impactPos);
+
+        for (let i = 0; i < 14; i++) {
+            const shard = new THREE.Mesh(new THREE.TetrahedronGeometry(0.14, 0), material);
+            const angle = (i / 14) * Math.PI * 2;
+            shard.userData.vel = new THREE.Vector3(
+                -1.2 - Math.random() * 1.8,
+                1.2 + Math.random() * 2.2,
+                Math.sin(angle) * (1.5 + Math.random() * 1.5),
+            );
+            this.ballShards.add(shard);
+        }
+
+        this.scene.add(this.ballShards);
+        this.shardTime = 0;
+    }
+
+    // Restores all 3 wall chunks to their upright starting state and clears any player out of the wall plane
+    #resetWall() {
+        for (const chunk of this.wallChunks) {
+            chunk.intact = true;
+            chunk.tumbled = false;
+            chunk.group.visible = true;
+            chunk.group.position.copy(chunk.homePos);
+            chunk.group.rotation.set(0, 0, 0);
+            this.#syncChunkPhysics(chunk, true, chunk.homePos, 0);
+        }
+
+        // Nudge any player standing inside the wall or fallen rubble zone out to the safe side
+        for (const player of [this.player1, this.player2]) {
+            if (!player?.mesh) continue;
+            const { x, z } = player.mesh.position;
+            if (x >= EX_X0 - 0.8 && x <= EX_X0 + 1.8 && z >= EX_Z0 && z <= EX_Z1) {
+                player.mesh.position.x = EX_X0 - 1.2;
+                if (player.body) {
+                    player.body.setTranslation(player.mesh.position, true);
+                    player.body.setNextKinematicTranslation(player.mesh.position);
+                }
+            }
+        }
+    }
+
+    // Evaluates material type, swing speed, and vertical hit height when the chained ball strikes the wall
+    #handleWallImpact(hitChunk, impactSpeed) {
+        if (!this.chainedMaterial || !hitChunk) return;
+
+        if (impactSpeed < MIN_BREAK_SPEED) return;
+
+        const matName = this.chainedMaterial.name;
+
+        if (matName === "glass") {
+            // Glass breaks nothing, shatters on impact, respawns on the table, and clears the hook
+            this.#spawnGlassBallShards(this.ball.position, this.chainedMaterial.material);
+            this.chainedMaterial.cube.visible = true;
+            this.chainedMaterial = null;
+            this.swingAngle = Math.min(this.swingAngle, 0);
+            this.swingVel = 0;
+            this.#updateCraneRig();
+            return;
+        }
+
+        if (matName === "wood") {
+            // Wood rebounds cleanly without breaking any chunk
+            return;
+        }
+
+        if (matName === "stone") {
+            // Stone breaks only the top chunk
+            if (hitChunk.name === "top") {
+                this.#destroyChunk(hitChunk);
+            }
+            return;
+        }
+
+        if (matName === "steel") {
+            if (hitChunk.name === "middle") {
+                // Hitting the middle chunk with metal shatters all remaining chunks and clears the exit
+                for (const chunk of this.wallChunks) {
+                    this.#destroyChunk(chunk);
+                }
+            } else if (hitChunk.name === "top") {
+                // Hitting the top chunk with metal breaks only the top section
+                this.#destroyChunk(hitChunk);
+            } else if (hitChunk.name === "bottom") {
+                // Hitting the bottom chunk with metal knocks out the base and tumbles remaining sections
+                this.#tumbleWall();
+            }
+        }
+    }
+
+    // Updates crane trolley movement, chain length, pendulum swing, and red wall collision checks
+    #updateCranePhysics(deltaTime, inputs) {
+        if (this.wallImpactCooldown > 0) {
+            this.wallImpactCooldown = Math.max(0, this.wallImpactCooldown - deltaTime);
+        }
+
+        const operatorInput =
+            this.craneOperator === "player1"
+                ? inputs?.movement1
+                : this.craneOperator === "player2"
+                  ? inputs?.movement2
+                  : null;
+
+        const moveRight = operatorInput?.right ?? 0;
+        const moveUp = operatorInput?.forward ?? 0;
+
+        // Adjust chain length when an operator is locked in (Up raises ball, Down lowers ball)
+        if (moveUp !== 0) {
+            this.chainLength = THREE.MathUtils.clamp(
+                this.chainLength - moveUp * CHAIN_ADJUST_SPEED * deltaTime,
+                MIN_CHAIN_LENGTH,
+                MAX_CHAIN_LENGTH,
+            );
+        }
+
+        // Accelerate trolley horizontally along the rail and compute its acceleration to drive pendulum swing
+        const prevVelX = this.trolleyVelX;
+        const targetVelX = moveRight * CRANE_MOVE_SPEED;
+        const accelStep = CRANE_ACCEL * deltaTime;
+        if (this.trolleyVelX < targetVelX) {
+            this.trolleyVelX = Math.min(targetVelX, this.trolleyVelX + accelStep);
+        } else if (this.trolleyVelX > targetVelX) {
+            this.trolleyVelX = Math.max(targetVelX, this.trolleyVelX - accelStep);
+        }
+
+        let nextX = this.crane.position.x + this.trolleyVelX * deltaTime;
+        if (nextX < CRANE_MIN_X) {
+            nextX = CRANE_MIN_X;
+            this.trolleyVelX = 0;
+        } else if (nextX > CRANE_MAX_X) {
+            nextX = CRANE_MAX_X;
+            this.trolleyVelX = 0;
+        }
+        this.crane.position.x = nextX;
+        const trolleyAccelX = deltaTime > 0 ? (this.trolleyVelX - prevVelX) / deltaTime : 0;
+
+        // Integrate pendulum angular motion when a wrecking ball is chained, otherwise settle to vertical
+        if (this.chainedMaterial) {
+            const effectiveLen = this.chainLength + BALL_R;
+            const angularAccel =
+                -(PENDULUM_GRAVITY / effectiveLen) * Math.sin(this.swingAngle) -
+                (trolleyAccelX / effectiveLen) * Math.cos(this.swingAngle) -
+                PENDULUM_DAMPING * this.swingVel;
+
+            this.swingVel += angularAccel * deltaTime;
+            this.swingAngle = THREE.MathUtils.clamp(
+                this.swingAngle + this.swingVel * deltaTime,
+                -MAX_SWING_ANGLE,
+                MAX_SWING_ANGLE,
+            );
+        } else {
+            this.swingAngle *= Math.max(0, 1 - 8 * deltaTime);
+            this.swingVel = 0;
+        }
+
+        this.#updateCraneRig();
+
+        // Check if the chained wrecking ball strikes any intact upright wall chunk
+        if (!this.chainedMaterial) return;
+
+        const wallLeftX = EX_X0 - WALL_HALF_THICKNESS;
+        const ballRightX = this.ball.position.x + BALL_R;
+        if (ballRightX < wallLeftX) return;
+
+        const standingChunks = this.wallChunks.filter((chunk) => chunk.intact && !chunk.tumbled);
+        if (standingChunks.length === 0) return;
+
+        const ballY = this.ball.position.y;
+        const overlapping = standingChunks.filter((chunk) => {
+            const halfH = WALL_CHUNK_H / 2;
+            return ballY + BALL_R * 0.65 >= chunk.homePos.y - halfH && ballY - BALL_R * 0.65 <= chunk.homePos.y + halfH;
+        });
+        if (overlapping.length === 0) return;
+
+        // Pick the upright chunk whose vertical center is closest to the wrecking ball's center
+        const hitChunk = overlapping.reduce((closest, chunk) =>
+            Math.abs(chunk.homePos.y - ballY) < Math.abs(closest.homePos.y - ballY) ? chunk : closest,
+        );
+
+        const effectiveLen = this.chainLength + BALL_R;
+        const impactSpeed = Math.max(
+            0,
+            this.trolleyVelX + effectiveLen * this.swingVel * Math.cos(this.swingAngle),
+        );
+
+        // Rebound the ball outside the wall plane so it never clips through standing chunks
+        const anchorX = this.crane.position.x;
+        const attachDist = this.chainLength + BALL_R - 0.06;
+        const maxOffsetX = Math.max(-attachDist * 0.9, Math.min(attachDist * 0.9, wallLeftX - BALL_R - 0.01 - anchorX));
+        this.swingAngle = Math.asin(THREE.MathUtils.clamp(maxOffsetX / attachDist, -0.95, 0.95));
+        this.swingVel = -Math.max(0.8, Math.abs(this.swingVel) * 0.45);
+        this.trolleyVelX = Math.min(0, this.trolleyVelX);
+        this.#updateCraneRig();
+
+        if (this.wallImpactCooldown <= 0) {
+            this.wallImpactCooldown = 0.25;
+            this.#handleWallImpact(hitChunk, impactSpeed);
+        }
     }
 
     // Updates the boom, dynamic chain links, hook, console screen color, and wrecking ball transforms
@@ -499,15 +787,36 @@ class DemolitionLab extends BaseRoom {
         }
     }
 
-    // Handles material staging/swapping onto the loading cradle and crane-proximity chaining or dismounting
+    // Handles console lock-in, material staging/swapping, loading station chaining, and wall reset button
     interact(playerName, actionType) {
         const isValidAction =
             (playerName === "player1" && actionType === 0) ||
             (playerName === "player2" && actionType === 1);
         if (!isValidAction) return null;
 
+        // Release the active operator from the crane console on a second interact press
+        if (this.craneOperator === playerName) {
+            this.craneOperator = null;
+            return null;
+        }
+
         const player = playerName === "player1" ? this.player1 : this.player2;
         const inRange = player?.getInRange() ?? [];
+
+        // Lock into the crane console if it is in range and not currently occupied by the other player
+        if (inRange.includes("crane-console")) {
+            if (!this.craneOperator) {
+                this.craneOperator = playerName;
+            }
+            return null;
+        }
+
+        // Reset the 3-chunk red wall when a player presses the red button on the concrete slab
+        if (inRange.includes("reset-wall")) {
+            this.resetButtonTimer = 0.25;
+            this.#resetWall();
+            return null;
+        }
 
         // Stage or swap a material onto the loading station cradle whenever no ball is attached to the crane
         const materialTarget = inRange.find((name) => name.startsWith("material-"));
@@ -536,6 +845,8 @@ class DemolitionLab extends BaseRoom {
             } else if (this.chainedMaterial) {
                 this.stagedMaterial = this.chainedMaterial;
                 this.chainedMaterial = null;
+                this.swingAngle = 0;
+                this.swingVel = 0;
                 this.#updateCraneRig();
             }
             return null;
@@ -544,9 +855,33 @@ class DemolitionLab extends BaseRoom {
         return null;
     }
 
-    // Updates dynamic crane chain visuals each frame
+    // Updates crane pendulum physics, reset button animation, and glass shatter particles each frame
     animate(elapsedTime, deltaTime, inputs) {
-        this.#updateCraneRig();
+        this.#updateCranePhysics(deltaTime, inputs);
+
+        if (this.resetButtonMesh) {
+            if (this.resetButtonTimer > 0) {
+                this.resetButtonTimer = Math.max(0, this.resetButtonTimer - deltaTime);
+                this.resetButtonMesh.position.y = 0.47;
+            } else {
+                this.resetButtonMesh.position.y = 0.51;
+            }
+        }
+
+        if (this.ballShards) {
+            this.shardTime += deltaTime;
+            for (const shard of this.ballShards.children) {
+                shard.userData.vel.y -= 9.8 * deltaTime;
+                shard.position.addScaledVector(shard.userData.vel, deltaTime);
+                shard.rotation.x += 5 * deltaTime;
+                shard.rotation.y += 4 * deltaTime;
+            }
+            if (this.shardTime >= 0.9) {
+                for (const shard of this.ballShards.children) shard.geometry.dispose();
+                this.ballShards.removeFromParent();
+                this.ballShards = null;
+            }
+        }
 
         // Temporary debug wireframe in animate() — shows all active Rapier colliders in this.world
         if (this.physicsEngine?.world) {
