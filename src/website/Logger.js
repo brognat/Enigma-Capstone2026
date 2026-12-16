@@ -1,7 +1,3 @@
-// ============================================================================
-// TODO (Flask Integration): Update BASE_URL and ENDPOINTS to match the final
-// Flask server routes
-// ============================================================================
 const API_BASE = "/api";
 const MODE_ALIASES = { collaborative: "socratic" };
 
