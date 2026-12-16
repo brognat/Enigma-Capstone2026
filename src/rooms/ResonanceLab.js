@@ -16,20 +16,27 @@ const EXIT_DOOR_W = 3;
 const EXIT_DOOR_H = 3.65;
 const EXIT_GUIDE_DEPTH = 5;
 const STATION_IDS = new Set(["water-tube", "tuning-string"]);
+const PAD_IDS = new Set(["play-pad-left", "play-pad-right"]);
+const PLAY_COOP_WINDOW_SEC = 2;
+const PLAY_PULSE_DURATION_SEC = 3;
 const WATER_CHANGE_SPEED = 0.18;
-const TUNER_CHANGE_SPEED = 0.18;
+const TUNER_CHANGE_SPEED = 0.12;
 const VALVE_SPIN_SPEED = 4.5;
-const GLASS_FREQUENCY = 600;
-const MIN_FREQUENCY = 300;
-const MAX_FREQUENCY = 900;
-const FREQUENCY_TOLERANCE = 0.05;
+const GLASS_FREQUENCY = 440;
+const TARGET_DB = 78;
+const MIN_FREQUENCY = 230;
+const MAX_FREQUENCY = 530;
+const FREQUENCY_TOLERANCE_HZ = 5;
+const AMPLITUDE_TOLERANCE_DB = 4;
+const VIBRATION_TOLERANCE_HZ = 20;
+const VIBRATION_TOLERANCE_DB = 15;
 const GLASS_Q = 120;
-const MIN_TANK_DB = 75;
-const MAX_TANK_DB = 135;
-const MIN_BREAK_DB = 108;
-const MAX_BREAK_DB = 112;
-const REFERENCE_PRESSURE = 0.00002;
-const FRACTURE_PRESSURE = REFERENCE_PRESSURE * 10 ** (MIN_BREAK_DB / 20) * 0.8;
+const MIN_TANK_DB = 33;
+const MAX_TANK_DB = 83;
+const GLASS_BASE_COLOR = new THREE.Color(0xa8eaff);
+const GLASS_DARK_COLOR = new THREE.Color(0x164a66);
+const GLASS_LIGHT_COLOR = new THREE.Color(0xffffff);
+const GLASS_BASE_OPACITY = 0.24;
 
 const v = (x, y, z) => new THREE.Vector3(x, y, z);
 
@@ -42,7 +49,12 @@ class ResonanceLab extends BaseRoom {
         this.waterLevel = 0.5;
         this.tunerPosition = 0.5;
         this.playing = false;
+        this.playRemainingSec = 0;
         this.lockedStations = {
+            player1: null,
+            player2: null,
+        };
+        this.padInteractions = {
             player1: null,
             player2: null,
         };
@@ -198,9 +210,19 @@ class ResonanceLab extends BaseRoom {
             glassMaterial,
         );
         glassPane.position.set(0, HALL_H / 2, BACK_Z - 0.12);
-        glassPane.userData.physics = { mass: 0, restitution: 0 };
         this.glassPane = glassPane;
         this.scene.add(glassPane);
+
+        // Backing collider registered via BaseRoom so its Rapier handle is stored on userData.collider
+        const glassBacking = new THREE.Mesh(
+            new THREE.BoxGeometry(HALL_W, HALL_H, 0.24),
+            new THREE.MeshBasicMaterial({ visible: false }),
+        );
+        glassBacking.name = "glass-barrier-collider";
+        glassBacking.position.set(0, HALL_H / 2, BACK_Z - 0.12);
+        this.scene.add(glassBacking);
+        this.glassBacking = glassBacking;
+        this.registerInteractable(glassBacking, "glass-barrier");
     }
 
     #setUpSpeaker() {
@@ -284,9 +306,10 @@ class ResonanceLab extends BaseRoom {
         );
     }
 
+    // Creates the left amplitude monitor and right frequency monitor on the back wall
     #setUpWaveDisplay() {
-        this.#addWaveDisplay(-6, "#55e6ff", this.waterLevel * 100, 4);
-        this.#addWaveDisplay(6, "#ffc66d", 75, this.frequency * 0.01);
+        this.#addWaveDisplay(-6, "#55e6ff", "AMPLITUDE", this.waterLevel * 100, 4);
+        this.#addWaveDisplay(6, "#ffc66d", "FREQUENCY", 75, this.frequency * 0.01);
     }
 
     #setUpReadouts() {
@@ -315,8 +338,7 @@ class ResonanceLab extends BaseRoom {
 
     #updateReadouts() {
         this.#updateReadout(this.frequencyReadout, this.frequency, `${this.frequency} Hz`);
-        this.#updateReadout(this.decibelReadout, this.soundPressureLevel,
-            `${this.waterLevel === 0 ? "-inf" : this.soundPressureLevel.toFixed(1)} dB`);
+        this.#updateReadout(this.decibelReadout, this.soundPressureLevel, `${this.soundPressureLevel.toFixed(1)} dB`);
     }
 
     #updateReadout(readout, value, text) {
@@ -359,17 +381,18 @@ class ResonanceLab extends BaseRoom {
         this.scene.add(wire);
     }
 
-    #addWaveDisplay(x, color, amplitude, cycles) {
+    // Builds an oscilloscope screen mesh and stores its canvas context for live waveform updates
+    #addWaveDisplay(x, color, label, amplitude, cycles) {
         const canvas = document.createElement("canvas");
         canvas.width = canvas.height = 512;
         const context = canvas.getContext("2d");
         if (!context) throw new Error("Unable to create a waveform display.");
 
-        this.#drawWaveDisplay(context, color, amplitude, cycles);
+        this.#drawWaveDisplay(context, color, label, amplitude, cycles);
 
         const texture = new THREE.CanvasTexture(canvas);
         texture.colorSpace = THREE.SRGBColorSpace;
-        this.waveDisplays.push({ context, texture, color });
+        this.waveDisplays.push({ context, texture, color, label });
         const screen = new THREE.Mesh(
             new THREE.PlaneGeometry(2.8, 2),
             new THREE.MeshBasicMaterial({ map: texture, toneMapped: false }),
@@ -379,17 +402,15 @@ class ResonanceLab extends BaseRoom {
         this.scene.add(screen);
     }
 
-    #drawWaveDisplay(context, color, amplitude, cycles) {
+    // Renders the labeled header, grid lines, and animated sine wave onto an analyzer screen
+    #drawWaveDisplay(context, color, label, amplitude, cycles) {
         const canvas = context.canvas;
         context.fillStyle = "#06101a";
         context.fillRect(0, 0, canvas.width, canvas.height);
         context.fillStyle = color;
-        context.font = "bold 32px monospace";
-        context.fillText("LOREM IPSUM", 32, 54);
+        context.font = "bold 80px monospace";
+        context.fillText(label, 10, 80);
         context.font = "bold 24px monospace";
-        ["Dolor sit amet,", "consectetur adipiscing", "elit. Sed do eiusmod."].forEach(
-            (line, index) => context.fillText(line, 32, 100 + index * 36),
-        );
 
         const left = 32,
             right = 480,
@@ -428,19 +449,20 @@ class ResonanceLab extends BaseRoom {
     }
 
     setUpPlayers() {
-        // TODO need to set up player spawn for this room
         const geometry = new THREE.CapsuleGeometry(0.3, 1, 8, 8);
+        geometry.computeBoundingBox();
+        const spawnHeight = -geometry.boundingBox.min.y + 0.1;
         const materialR = new THREE.MeshStandardMaterial({ color: 0xff0000 });
         const materialB = new THREE.MeshStandardMaterial({ color: 0x0000ff });
 
         const mesh1 = new THREE.Mesh(geometry, materialR);
         mesh1.castShadow = true;
-        mesh1.position.set(-5, 0.7, 7);
+        mesh1.position.set(-5, spawnHeight, 7);
         this.scene.add(mesh1);
 
         const mesh2 = new THREE.Mesh(geometry, materialB);
         mesh2.castShadow = true;
-        mesh2.position.set(5, 0.7, 7);
+        mesh2.position.set(5, spawnHeight, 7);
         this.scene.add(mesh2);
 
         this.setPlayer1(Player.withModel(mesh1, "player1", 0xd93645));
@@ -461,7 +483,7 @@ class ResonanceLab extends BaseRoom {
         this.initInteractables();
     }
 
-    // Toggles player lock-in on the water tube or tuning string when pressing their interact key
+    // Handles station lock-in toggles and simultaneous co-op play pad activation
     interact(playerName, actionType) {
         const isValidAction =
             (playerName === "player1" && actionType === 0) ||
@@ -476,13 +498,41 @@ class ResonanceLab extends BaseRoom {
 
         const player = playerName === "player1" ? this.player1 : this.player2;
         const otherPlayer = playerName === "player1" ? "player2" : "player1";
-        const station = player?.getInRange().find((name) => STATION_IDS.has(name));
-        if (!station) return null;
+        const inRange = player?.getInRange() ?? [];
 
-        // Prevent both players from locking into the same station simultaneously
-        if (this.lockedStations[otherPlayer] === station) return null;
+        // Lock into an adjustment station if one is in range and unoccupied
+        const station = inRange.find((name) => STATION_IDS.has(name));
+        if (station) {
+            if (this.lockedStations[otherPlayer] === station) return null;
+            this.lockedStations[playerName] = station;
+            return null;
+        }
 
-        this.lockedStations[playerName] = station;
+        // Trigger a timed speaker pulse when both players interact on opposite floor pads together
+        const pad = inRange.find((name) => PAD_IDS.has(name));
+        if (pad && !this.playing) {
+            const now = performance.now();
+            this.padInteractions[playerName] = { pad, time: now };
+
+            const p1Press = this.padInteractions.player1;
+            const p2Press = this.padInteractions.player2;
+            const windowMs = PLAY_COOP_WINDOW_SEC * 1000;
+
+            if (
+                p1Press &&
+                p2Press &&
+                p1Press.pad !== p2Press.pad &&
+                Math.abs(p1Press.time - p2Press.time) <= windowMs &&
+                this.player1?.getInRange().includes(p1Press.pad) &&
+                this.player2?.getInRange().includes(p2Press.pad)
+            ) {
+                this.padInteractions.player1 = null;
+                this.padInteractions.player2 = null;
+                this.playing = true;
+                this.playRemainingSec = PLAY_PULSE_DURATION_SEC;
+            }
+        }
+
         return null;
     }
 
@@ -508,15 +558,16 @@ class ResonanceLab extends BaseRoom {
             if (!station || !movement) continue;
 
             if (station === "water-tube" && movement.forward !== 0) {
+                const prevWaterLevel = this.waterLevel;
                 this.waterLevel = THREE.MathUtils.clamp(
                     this.waterLevel + movement.forward * WATER_CHANGE_SPEED * deltaTime,
                     0,
                     1,
                 );
                 const [fillValve, drainValve] = this.objects.valves ?? [];
-                if (movement.forward > 0 && fillValve) {
+                if (this.waterLevel > prevWaterLevel && fillValve) {
                     fillValve.rotation.z -= VALVE_SPIN_SPEED * deltaTime;
-                } else if (movement.forward < 0 && drainValve) {
+                } else if (this.waterLevel < prevWaterLevel && drainValve) {
                     drainValve.rotation.z += VALVE_SPIN_SPEED * deltaTime;
                 }
             } else if (station === "tuning-string" && movement.right !== 0) {
@@ -529,36 +580,111 @@ class ResonanceLab extends BaseRoom {
         }
     }
 
+    // Counts down the timed playback pulse, animates pad buttons, and reports when a cycle ends
+    #updatePlayback(deltaTime) {
+        let cycleEnded = false;
+        if (this.playing) {
+            this.playRemainingSec -= deltaTime;
+            if (this.playRemainingSec <= 0) {
+                this.playing = false;
+                this.playRemainingSec = 0;
+                cycleEnded = true;
+            }
+        }
+
+        const buttonOffsetY = this.playing ? -0.04 : 0;
+        for (const { button } of this.objects.pads ?? []) {
+            button.position.y = buttonOffsetY;
+        }
+
+        return cycleEnded;
+    }
+
+    // Computes the current string frequency in 1 Hz steps across the calibrated range
     get frequency() {
-        return 5 * Math.round(
-            (MIN_FREQUENCY + this.tunerPosition * (MAX_FREQUENCY - MIN_FREQUENCY)) / 5,
+        return Math.round(
+            MIN_FREQUENCY + this.tunerPosition * (MAX_FREQUENCY - MIN_FREQUENCY),
         );
     }
 
-    get soundPressure() {
-        return this.waterLevel === 0 ? 0 :
-            REFERENCE_PRESSURE * 10 ** (this.soundPressureLevel / 20);
-    }
-
+    // Computes the current sound pressure level in decibels from the water column height
     get soundPressureLevel() {
-        return this.waterLevel === 0 ? -Infinity :
-            MIN_TANK_DB + this.waterLevel * (MAX_TANK_DB - MIN_TANK_DB);
+        return MIN_TANK_DB + this.waterLevel * (MAX_TANK_DB - MIN_TANK_DB);
     }
 
-    #updateGlass(time, deltaTime) {
+    // Evaluates closeness to both target frequency and target decibels for glass pulsing, shimmer, and end-of-cycle fracture
+    #updateGlass(time, deltaTime, cycleEnded) {
         if (this.glassBroken) return;
-        // These gameplay windows intentionally replace a real glass's narrow resonance curve.
-        const frequencyMatches = Math.abs(this.frequency - GLASS_FREQUENCY) <=
-            GLASS_FREQUENCY * FREQUENCY_TOLERANCE;
-        const levelMatches = this.soundPressureLevel >= MIN_BREAK_DB &&
-            this.soundPressureLevel <= MAX_BREAK_DB;
-        const target = this.playing && frequencyMatches && levelMatches ?
-            this.soundPressure / FRACTURE_PRESSURE : 0;
-        const ringTime = GLASS_Q / (Math.PI * GLASS_FREQUENCY);
-        this.glassStrain += (target - this.glassStrain) * (1 - Math.exp(-deltaTime / ringTime));
+
+        // Measure how far current frequency and amplitude are from the glass's resonant sweet spot
+        const freqDiff = Math.abs(this.frequency - GLASS_FREQUENCY);
+        const dbDiff = Math.abs(this.soundPressureLevel - TARGET_DB);
+
+        // Check whether both values fall inside the bounds required to shatter the glass
+        const inFractureFreq = freqDiff <= FREQUENCY_TOLERANCE_HZ;
+        const inFractureDb = Number.isFinite(dbDiff) && dbDiff <= AMPLITUDE_TOLERANCE_DB;
+        const canBreak = inFractureFreq && inFractureDb;
+
+        // Require both frequency and amplitude to be close to their targets to trigger strong vibration
+        const inVibrationFreq = freqDiff <= VIBRATION_TOLERANCE_HZ;
+        const inVibrationDb = Number.isFinite(dbDiff) && dbDiff <= VIBRATION_TOLERANCE_DB;
+
+        // Set the target resonance strain based on whether audio is playing and how close the settings are
+        let targetStrain = 0;
+        if (this.playing) {
+            if (canBreak) {
+                targetStrain = 1;
+            } else if (inVibrationFreq && inVibrationDb) {
+                // Blend normalized frequency and decibel proximity into a 0.55 to 0.90 strain range
+                const freqCloseness = 1 - freqDiff / VIBRATION_TOLERANCE_HZ;
+                const dbCloseness = 1 - dbDiff / VIBRATION_TOLERANCE_DB;
+                const avgCloseness = (freqCloseness + dbCloseness) / 2;
+                targetStrain = 0.55 + avgCloseness * 0.35;
+            } else {
+                // Off-target audio produces only a faint background tremor
+                targetStrain = 0.04;
+            }
+        }
+
+        // Smoothly ramp glass strain up and down so resonance builds and fades naturally over time
+        const ringTime = 0.45;
+        this.glassStrain += (targetStrain - this.glassStrain) * (1 - Math.exp(-deltaTime / ringTime));
+
+        // Oscillate lighter and darker while vibrating so resonance is clearly visible from the front camera
+        const material = this.glassPane.material;
+        if (this.glassStrain > 0.01) {
+            const pulse = Math.sin(time * 18);
+            const intensity = Math.min(this.glassStrain, 1);
+            if (pulse >= 0) {
+                // Brighten tint and raise opacity on the positive half of the pulse wave
+                material.color.copy(GLASS_BASE_COLOR).lerp(GLASS_LIGHT_COLOR, pulse * intensity);
+                material.opacity = GLASS_BASE_OPACITY + pulse * intensity * 0.48;
+            } else {
+                // Deepen tint and lower opacity on the negative half of the pulse wave
+                material.color.copy(GLASS_BASE_COLOR).lerp(GLASS_DARK_COLOR, -pulse * intensity);
+                material.opacity = Math.max(0.06, GLASS_BASE_OPACITY + pulse * intensity * 0.16);
+            }
+        } else {
+            // Restore the glass pane's resting color and transparency when strain settles
+            material.color.copy(GLASS_BASE_COLOR);
+            material.opacity = GLASS_BASE_OPACITY;
+        }
+
         // Slow, exaggerated rendering keeps the subpixel, audio-rate vibration visible.
-        this.glassPane.position.z = BACK_Z - 0.12 + Math.sin(time * 40) * this.glassStrain * 0.035;
-        if (target <= 1 || this.glassStrain < 1) return;
+        const shimmer = Math.sin(time * 40) * this.glassStrain * 0.03;
+        this.glassPane.position.x = shimmer;
+        this.glassPane.position.z = BACK_Z - 0.12 + shimmer;
+
+        // Shatter only when the sound playing cycle finishes with valid resonance and amplitude
+        if (!cycleEnded || !canBreak) return;
+
+        this.shatterGlass();
+    }
+
+    // Shatters the glass barrier, spawns falling shards, and removes its physics collider
+    shatterGlass() {
+        if (this.glassBroken) return;
+
         this.glassBroken = true;
         this.glassPane.removeFromParent();
         for (const glint of this.objects.glints) glint.removeFromParent();
@@ -582,16 +708,24 @@ class ResonanceLab extends BaseRoom {
         }
         this.scene.add(this.glassShards);
         this.shatterTime = 0;
-        if (this.glassPane.userData.collider) {
-            this.physicsEngine.world.removeCollider(this.glassPane.userData.collider, true);
+        if (this.physicsEngine && this.glassBacking?.userData?.collider) {
+            this.physicsEngine.world.removeCollider(this.glassBacking.userData.collider, true);
+            this.glassBacking.userData.collider = null;
             this.physicsEngine.world.updateSceneQueries();
+        }
+        if (this.player1?.getInRange().includes("glass-barrier")) {
+            this.player1.removeFromRange("glass-barrier");
+        }
+        if (this.player2?.getInRange().includes("glass-barrier")) {
+            this.player2.removeFromRange("glass-barrier");
         }
     }
 
-    // Updates station controls, glass strain, readouts, object animations, and wall analyzer waveforms each frame
+    // Updates station controls, playback pulse, glass strain, readouts, and analyzer displays each frame
     animate(time, deltaTime, inputs) {
         this.#updateStationControls(deltaTime, inputs);
-        this.#updateGlass(time, deltaTime);
+        const cycleEnded = this.#updatePlayback(deltaTime);
+        this.#updateGlass(time, deltaTime, cycleEnded);
         this.#updateReadouts();
 
         const { water, tuner } = this.objects;
@@ -624,11 +758,29 @@ class ResonanceLab extends BaseRoom {
         if (this.lastReading !== reading) {
             this.lastReading = reading;
             for (const [index, display] of this.waveDisplays.entries()) {
-                this.#drawWaveDisplay(display.context,
-                    display.color, index === 0 ? this.waterLevel * 100 : 75,
-                    index === 0 ? 4 : this.frequency * 0.01);
+                this.#drawWaveDisplay(
+                    display.context,
+                    display.color,
+                    display.label,
+                    index === 0 ? this.waterLevel * 100 : 75,
+                    index === 0 ? 4 : this.frequency * 0.01,
+                );
                 display.texture.needsUpdate = true;
             }
+        }
+        // Temporary debug wireframe in animate() — shows all active Rapier colliders in this.world
+        if (this.physicsEngine?.world) {
+            if (!this.debugLines) {
+                this.debugLines = new THREE.LineSegments(
+                    new THREE.BufferGeometry(),
+                    new THREE.LineBasicMaterial({ vertexColors: true })
+                );
+                this.scene.add(this.debugLines);
+            }
+
+            const { vertices, colors } = this.physicsEngine.world.debugRender();
+            this.debugLines.geometry.setAttribute("position", new THREE.BufferAttribute(vertices, 3));
+            this.debugLines.geometry.setAttribute("color", new THREE.BufferAttribute(colors, 4));
         }
     }
 }
