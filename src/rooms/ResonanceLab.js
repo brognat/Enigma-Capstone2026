@@ -3,6 +3,7 @@ import Player from "../game/core/Player.js";
 import PlayerController from "../game/core/PlayerController.js";
 import BaseRoom from "./BaseRoom.js";
 import { addResonanceLabObjects } from "./ResonanceLabObjects.js";
+import { logger } from "../website/Logger.js";
 
 const ROOM_W = 20;
 const ROOM_D = 16;
@@ -15,6 +16,8 @@ const EXIT_DOOR_Z = -11;
 const EXIT_DOOR_W = 3;
 const EXIT_DOOR_H = 3.65;
 const EXIT_GUIDE_DEPTH = 5;
+const DOOR_COOP_WINDOW_SEC = 2;
+const DOOR_OPEN_DURATION_SEC = 5;
 const STATION_IDS = new Set(["water-tube", "tuning-string"]);
 const PAD_IDS = new Set(["play-pad-left", "play-pad-right"]);
 const PLAY_COOP_WINDOW_SEC = 2;
@@ -483,16 +486,63 @@ class ResonanceLab extends BaseRoom {
         this.initInteractables();
     }
 
-    // Handles station lock-in toggles and simultaneous co-op play pad activation
+    // Determines whether a player has stepped across the doorway plane into the exit
+    #isPlayerPastDoor(player, door) {
+        if (!player?.mesh) return false;
+        const { x, z } = player.mesh.position;
+        return z <= door.z && Math.abs(x - door.x) <= HALL_W * 1.5;
+    }
+
+    // Checks whether the player's interaction sensor box overlaps the door backing collider
+    #isPlayerInDoorRange(player, door) {
+        if (!player?.mesh) return false;
+
+        // Player.zone includes the player's collider half-extents plus its sensor padding
+        const zoneHalf = player.zone?.halfExtents?.();
+        const doorHalf = door.backing?.userData?.collider?.halfExtents?.();
+
+        if (!zoneHalf || !doorHalf) return false;
+
+        const { x, z } = player.mesh.position;
+        return (
+            Math.abs(x - door.x) <= doorHalf.x + zoneHalf.x &&
+            Math.abs(z - door.z) <= doorHalf.z + zoneHalf.z
+        );
+    }
+
+    // Keeps both the Three.js mesh and Rapier kinematic body aligned when repositioning a player
+    #movePlayerTo(player, x, z) {
+        if (!player?.mesh) return;
+        player.mesh.position.set(x, player.mesh.position.y, z);
+        if (player.body) {
+            player.body.setTranslation(player.mesh.position, true);
+            player.body.setNextKinematicTranslation(player.mesh.position);
+        }
+    }
+
+    // Releases a player from their active station and logs the configured frequency or decibel value
+    #releaseStationLock(playerName) {
+        const station = this.lockedStations[playerName];
+        if (!station) return;
+
+        this.lockedStations[playerName] = null;
+        if (station === "water-tube") {
+            logger.logAction(`water_tube_set_${this.soundPressureLevel.toFixed(1)}_db`, playerName);
+        } else if (station === "tuning-string") {
+            logger.logAction(`tuning_string_set_${this.frequency}_hz`, playerName);
+        }
+    }
+
+    // Handles station lock-in toggles, simultaneous co-op play pad pulses, and co-op exit door opening
     interact(playerName, actionType) {
         const isValidAction =
             (playerName === "player1" && actionType === 0) ||
             (playerName === "player2" && actionType === 1);
         if (!isValidAction) return null;
 
-        // Release the player from their active station if they press interact again
+        // Release the player from their active station and log the value they set
         if (this.lockedStations[playerName]) {
-            this.lockedStations[playerName] = null;
+            this.#releaseStationLock(playerName);
             return null;
         }
 
@@ -500,17 +550,30 @@ class ResonanceLab extends BaseRoom {
         const otherPlayer = playerName === "player1" ? "player2" : "player1";
         const inRange = player?.getInRange() ?? [];
 
-        // Lock into an adjustment station only when it is in range, unoccupied, and no sound pulse is active
+        // Lock into an adjustment station if it is in range, unoccupied, and no sound pulse is active
         const station = inRange.find((name) => STATION_IDS.has(name));
         if (station) {
-            if (this.playing || this.lockedStations[otherPlayer] === station) return null;
+            const stationKey = station.replace("-", "_");
+            if (this.playing) {
+                logger.logAction(`${stationKey}_locked_during_playback`, playerName);
+                return null;
+            }
+            if (this.lockedStations[otherPlayer] === station) {
+                logger.logAction(`${stationKey}_occupied`, playerName);
+                return null;
+            }
             this.lockedStations[playerName] = station;
+            logger.logAction(`${stationKey}_interact`, playerName);
             return null;
         }
 
         // Trigger a timed speaker pulse when both players interact on opposite floor pads together
         const pad = inRange.find((name) => PAD_IDS.has(name));
-        if (pad && !this.playing) {
+        if (pad) {
+            const padKey = pad.replaceAll("-", "_");
+            logger.logAction(`${padKey}_interact`, playerName);
+            if (this.playing) return null;
+
             const now = performance.now();
             this.padInteractions[playerName] = { pad, time: now };
 
@@ -528,10 +591,109 @@ class ResonanceLab extends BaseRoom {
             ) {
                 this.padInteractions.player1 = null;
                 this.padInteractions.player2 = null;
-                this.lockedStations.player1 = null;
-                this.lockedStations.player2 = null;
+                this.#releaseStationLock("player1");
+                this.#releaseStationLock("player2");
                 this.playing = true;
                 this.playRemainingSec = PLAY_PULSE_DURATION_SEC;
+                logger.logAction(`play_button_activated_${this.frequency}_hz_${this.soundPressureLevel.toFixed(1)}_db`, playerName);
+            }
+            return null;
+        }
+
+        // Log and handle exit door interactions once the player reaches the hallway exit
+        if (inRange.includes("door-exit") && this.exitDoor) {
+            logger.logAction("door_interact_exit", playerName);
+
+            // Ignore presses until the glass is shattered or while the door is already open/used
+            if (!this.glassBroken || this.exitDoor.used || this.exitDoor.open) {
+                return null;
+            }
+
+            const now = performance.now();
+            this.exitDoor.interactions[playerName] = now;
+
+            const { player1: p1Time, player2: p2Time } = this.exitDoor.interactions;
+            const doorWindowMs = DOOR_COOP_WINDOW_SEC * 1000;
+
+            // Unlock and open the door for DOOR_OPEN_DURATION_SEC once both players interact within the co-op window
+            if (
+                p1Time !== null &&
+                p2Time !== null &&
+                Math.abs(p1Time - p2Time) <= doorWindowMs &&
+                this.player1?.getInRange().includes("door-exit") &&
+                this.player2?.getInRange().includes("door-exit")
+            ) {
+                this.exitDoor.interactions.player1 = null;
+                this.exitDoor.interactions.player2 = null;
+
+                this.exitDoor.open = true;
+                this.doorOpen = true;
+                this.exitDoor.openRemainingSec = DOOR_OPEN_DURATION_SEC;
+                // Disable the solid backing collider so players can walk through the doorway while open
+                this.exitDoor.backing?.userData?.collider?.setEnabled(false);
+
+                logger.logAction("door_unlocked_exit", playerName);
+            }
+        }
+
+        return null;
+    }
+
+    // Swings the open exit door, completes the room when both players pass, or nudges a lone player back on timeout
+    #doorIsOpen(door, deltaTime) {
+        // Swing the door panel open to 90 degrees
+        door.panel.rotation.y = Math.min(
+            Math.PI / 2,
+            door.panel.rotation.y + deltaTime * 2,
+        );
+
+        // Complete the room and return to the maze once both players cross the open doorway
+        if (
+            this.#isPlayerPastDoor(this.player1, door) &&
+            this.#isPlayerPastDoor(this.player2, door)
+        ) {
+            door.used = true;
+            this.completed = true;
+
+            // Seal the door behind the players
+            door.open = false;
+            this.doorOpen = false;
+            door.openRemainingSec = 0;
+            door.panel.rotation.y = 0;
+            door.backing?.userData?.collider?.setEnabled(true);
+
+            this.player1.removeFromRange("door-exit");
+            this.player2.removeFromRange("door-exit");
+
+            // Stage both players in the hallway just outside the exit door
+            this.#movePlayerTo(this.player1, this.player1.mesh.position.x, door.z + 3);
+            this.#movePlayerTo(this.player2, this.player2.mesh.position.x, door.z + 3);
+
+            return { switchRoom: "maze" };
+        }
+
+        // Count down the open window, close the door and restore collision if time expires
+        door.openRemainingSec -= deltaTime;
+        if (door.openRemainingSec <= 0) {
+            door.open = false;
+            this.doorOpen = false;
+            door.openRemainingSec = 0;
+            door.backing?.userData?.collider?.setEnabled(true);
+
+            for (const player of [this.player1, this.player2]) {
+                // Return any single player who stepped past the threshold back into the hallway before re-locking
+                if (
+                    player?.mesh &&
+                    Math.abs(player.mesh.position.x - door.x) <= HALL_W * 1.5 &&
+                    player.mesh.position.z <= door.z + 0.35
+                ) {
+                    this.#movePlayerTo(player, player.mesh.position.x, door.z + 3);
+                }
+
+                // Restore door range for players still standing at the doorway after re-lock
+                if (this.#isPlayerInDoorRange(player, door) && !player.getInRange().includes("door-exit")) {
+                    player.addToRange("door-exit");
+                }
             }
         }
 
@@ -683,11 +845,13 @@ class ResonanceLab extends BaseRoom {
         this.shatterGlass();
     }
 
-    // Shatters the glass barrier, spawns falling shards, and removes its physics collider
+    // Shatters the glass barrier, spawns falling shards, removes its physics collider, and log the shatter event
     shatterGlass() {
         if (this.glassBroken) return;
 
         this.glassBroken = true;
+        logger.logAction(`glass_shattered_${this.frequency}_hz_${this.soundPressureLevel.toFixed(1)}_db`);
+        console.log("hello")
         this.glassPane.removeFromParent();
         for (const glint of this.objects.glints) glint.removeFromParent();
         this.glassShards = new THREE.Group();
@@ -710,6 +874,8 @@ class ResonanceLab extends BaseRoom {
         }
         this.scene.add(this.glassShards);
         this.shatterTime = 0;
+
+        // Remove the glass physics collider and clear it from both players' interaction ranges
         if (this.physicsEngine && this.glassBacking?.userData?.collider) {
             this.physicsEngine.world.removeCollider(this.glassBacking.userData.collider, true);
             this.glassBacking.userData.collider = null;
@@ -723,12 +889,25 @@ class ResonanceLab extends BaseRoom {
         }
     }
 
-    // Updates station controls, playback pulse, glass strain, readouts, and analyzer displays each frame
+    // Updates station controls, playback pulse, glass strain, exit door, readouts, and analyzer displays each frame
     animate(time, deltaTime, inputs) {
         this.#updateStationControls(deltaTime, inputs);
         const cycleEnded = this.#updatePlayback(deltaTime);
         this.#updateGlass(time, deltaTime, cycleEnded);
         this.#updateReadouts();
+
+        if (this.exitDoor) {
+            if (this.exitDoor.open) {
+                const switchRoom = this.#doorIsOpen(this.exitDoor, deltaTime);
+                if (switchRoom) return switchRoom;
+            } else if (this.exitDoor.panel.rotation.y > 0) {
+                // Smoothly swing a closed/timed-out door back to its shut position
+                this.exitDoor.panel.rotation.y = Math.max(
+                    0,
+                    this.exitDoor.panel.rotation.y - deltaTime * 2,
+                );
+            }
+        }
 
         const { water, tuner } = this.objects;
         const waterHeight = Math.max(0.001, this.waterLevel * 2.6);
@@ -770,20 +949,8 @@ class ResonanceLab extends BaseRoom {
                 display.texture.needsUpdate = true;
             }
         }
-        // Temporary debug wireframe in animate() — shows all active Rapier colliders in this.world
-        if (this.physicsEngine?.world) {
-            if (!this.debugLines) {
-                this.debugLines = new THREE.LineSegments(
-                    new THREE.BufferGeometry(),
-                    new THREE.LineBasicMaterial({ vertexColors: true })
-                );
-                this.scene.add(this.debugLines);
-            }
 
-            const { vertices, colors } = this.physicsEngine.world.debugRender();
-            this.debugLines.geometry.setAttribute("position", new THREE.BufferAttribute(vertices, 3));
-            this.debugLines.geometry.setAttribute("color", new THREE.BufferAttribute(colors, 4));
-        }
+        return null;
     }
 }
 
