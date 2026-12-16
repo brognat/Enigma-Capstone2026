@@ -8,6 +8,18 @@ const ROOM_W = 26, ROOM_D = 16, WALL_H = 6;
 const FLOOR_TILE_H = 1.5;
 const BACK_Z = -ROOM_D / 2;
 const RAIL_Y = 4, RAIL_Z = -3.5;
+const CRANE_HOME_X = -9;
+const CTRL_X = -5.5, CTRL_Z = 0.5;
+const RESET_X = -5.3, RESET_Z = 3.5;
+const TABLE_X = 6.5, TABLE_Z = 3.5;
+const TABLE_W = 8.2, TABLE_D = 1.8;
+const MATERIAL_SPACING = 2.2;
+const EX_X0 = 6, EX_X1 = ROOM_W / 2;
+const EX_Z0 = BACK_Z, EX_Z1 = -1.5;
+const WALL_CHUNK_NAMES = ["bottom", "middle", "top"];
+const WALL_CHUNK_H = 0.85;
+const EXIT_DOOR_W = 1.6, EXIT_DOOR_H = 2.2;
+const EXIT_GUIDE_DEPTH = 3;
 
 const v = (x, y, z) => new THREE.Vector3(x, y, z);
 const mat = (color, extra = {}) => new THREE.MeshStandardMaterial({ color, roughness: 0.7, ...extra });
@@ -19,9 +31,13 @@ const black = mat(0x111111);
 class DemolitionLab extends BaseRoom {
     constructor(canvasWidth, canvasHeight) {
         super(canvasWidth, canvasHeight);
+        this.wallChunks = [];
+        this.materials = [];
+        this.exitDoor = null;
         this.build();
     }
 
+    // Constructs the room shell, crane assembly, stations, 3-chunk red wall, exit door, and players
     build() {
         this.#setUpCameraAndLights();
         this.#setUpStructure();
@@ -32,7 +48,7 @@ class DemolitionLab extends BaseRoom {
     }
 
     #setUpCameraAndLights() {
-        // Same fixed, raised camera as the maze and outdoor rooms.
+        // Fixed elevated camera overlooking the full width of the demolition lab
         this.camera.fov = 55;
         this.camera.far = 200;
         this.camera.position.set(0, 13, ROOM_D / 2 + 9);
@@ -48,32 +64,33 @@ class DemolitionLab extends BaseRoom {
         this.scene.add(sun);
     }
 
+    // Builds the floor, perimeter walls, and back-wall exit doorway opening down to floor level
     #setUpStructure() {
-        // Room floor and walls (front wall omitted so the camera can see in).
         this.#plane(ROOM_W, ROOM_D, v(0, 0, 0), 0, -Math.PI / 2, this.createStoneMaterial(ROOM_W, ROOM_D, "floor"));
         const openingLeft = 10.05, openingRight = 11.95, openingTop = 2.9;
         const leftWidth = openingLeft + ROOM_W / 2;
         const rightWidth = ROOM_W / 2 - openingRight;
         this.#plane(leftWidth, WALL_H, v(-ROOM_W / 2 + leftWidth / 2, WALL_H / 2, BACK_Z)).userData.demolitionStructure = true;
         this.#plane(rightWidth, WALL_H, v(openingRight + rightWidth / 2, WALL_H / 2, BACK_Z)).userData.demolitionStructure = true;
-        this.#plane(openingRight - openingLeft, WALL_H - openingTop,
-            v((openingLeft + openingRight) / 2, (WALL_H + openingTop) / 2, BACK_Z)).userData.demolitionStructure = true;
-        this.#plane(openingRight - openingLeft, 0.4,
-            v((openingLeft + openingRight) / 2, 0.2, BACK_Z)).userData.demolitionStructure = true;
+        this.#plane(
+            openingRight - openingLeft,
+            WALL_H - openingTop,
+            v((openingLeft + openingRight) / 2, (WALL_H + openingTop) / 2, BACK_Z),
+        ).userData.demolitionStructure = true;
         this.#plane(ROOM_D, WALL_H, v(-ROOM_W / 2, WALL_H / 2, 0), Math.PI / 2).userData.demolitionStructure = true;
         this.#plane(ROOM_D, WALL_H, v(ROOM_W / 2, WALL_H / 2, 0), -Math.PI / 2).userData.demolitionStructure = true;
         this.addStaticBoxCollider(ROOM_W, WALL_H, 0.3, v(0, WALL_H / 2, ROOM_D / 2), 0, "front-wall-collider");
     }
 
+    // Builds the overhead crane rail, trolley, chain, loading station, console, reset button, and material cubes
     #setUpRoomObjects() {
-        // Rail: a single beam spanning the room, with mounting blocks on each side wall.
+        // Overhead rail spanning the room with side-wall mounting brackets
         this.#box(ROOM_W, 0.3, 0.3, v(0, RAIL_Y, RAIL_Z), darkSteel);
         for (const x of [-ROOM_W / 2 + 0.3, ROOM_W / 2 - 0.3]) {
             this.#box(0.4, 0.5, 0.6, v(x, RAIL_Y, RAIL_Z), steel);
         }
 
-        // Crane: a small body riding on the single rail, with a hoist and wrecking ball.
-        const CRANE_X = -9;
+        // Crane trolley, hoist, chain links, and empty hook starting over the loading station
         const craneZ = RAIL_Z;
         this.crane = new THREE.Group();
         this.scene.add(this.crane);
@@ -85,12 +102,12 @@ class DemolitionLab extends BaseRoom {
             this.crane.add(wheel);
         }
         this.#box(0.6, 0.8, 0.6, v(0, RAIL_Y - 0.55, craneZ), mat(0xe6e6e6), this.crane);
-        this.crane.position.x = CRANE_X;
-        this.boom = this.#box(0.2, 0.2, 1, v(CRANE_X, RAIL_Y - 0.95, craneZ), steel);
+        this.crane.position.x = CRANE_HOME_X;
+        this.boom = this.#box(0.2, 0.2, 1, v(CRANE_HOME_X, RAIL_Y - 0.95, craneZ), steel);
         this.boom.userData.noPlayerCollision = true;
         delete this.boom.userData.physics;
 
-        const BALL_R = 0.5, BALL_Y = 1.2;
+        const BALL_R = 0.5, BALL_Y = 1.5;
         const chainMaterial = mat(0xb7c2cf, { metalness: 0.8, roughness: 0.3 });
         const linkGeometry = new THREE.TorusGeometry(0.08, 0.02, 8, 16);
         this.cable = new THREE.Group();
@@ -103,17 +120,29 @@ class DemolitionLab extends BaseRoom {
             this.cable.add(link);
         }
         this.scene.add(this.cable);
+
+        // Hook ring at the end of the chain and wrecking ball mesh (hidden until a material is staged/chained)
+        this.hook = new THREE.Mesh(new THREE.TorusGeometry(0.14, 0.035, 10, 20), darkSteel);
+        this.hook.position.set(CRANE_HOME_X, RAIL_Y - 1.85, craneZ);
+        this.hook.castShadow = true;
+        this.hook.userData.noPlayerCollision = true;
+        this.scene.add(this.hook);
+
         this.ball = new THREE.Mesh(new THREE.SphereGeometry(BALL_R, 32, 24), mat(0x2a2a2e, { metalness: 0.7, roughness: 0.35 }));
-        this.ball.position.set(CRANE_X, BALL_Y, craneZ);
+        this.ball.position.set(CRANE_HOME_X, BALL_Y, craneZ);
         this.ball.castShadow = true;
+        this.ball.visible = false;
         this.ball.userData.noPlayerCollision = true;
         this.scene.add(this.ball);
 
-        // Crane controller: a small console on legs with a blue screen, next to the crane.
-        const CTRL_X = -5.5, CTRL_Z = 0.5;
+        // Crane operator console with glowing screen and dedicated interactable collider
         this.controlPosition = v(CTRL_X, 0, CTRL_Z);
-        this.#box(1.1, 0.6, 0.7, v(CTRL_X, 1.1, CTRL_Z), mat(0xdcdcdc));
-        const screen = new THREE.Mesh(new THREE.PlaneGeometry(0.8, 0.3), new THREE.MeshStandardMaterial({ color: 0x3b82f6, emissive: 0x1d4ed8, emissiveIntensity: 0.6 }));
+        const consoleBody = this.#box(1.1, 0.6, 0.7, v(CTRL_X, 1.1, CTRL_Z), mat(0xdcdcdc));
+        delete consoleBody.userData.physics;
+        const screen = new THREE.Mesh(
+            new THREE.PlaneGeometry(0.8, 0.3),
+            new THREE.MeshStandardMaterial({ color: 0x3b82f6, emissive: 0x1d4ed8, emissiveIntensity: 0.6 }),
+        );
         screen.rotation.x = -Math.PI / 2;
         screen.position.set(CTRL_X, 1.41, CTRL_Z);
         this.scene.add(screen);
@@ -122,37 +151,52 @@ class DemolitionLab extends BaseRoom {
                 this.#box(0.08, 0.8, 0.08, v(CTRL_X + dx, 0.4, CTRL_Z + dz), darkSteel);
             }
         }
+        const consoleHitbox = this.#createHitbox(1.3, 1.6, 0.9, v(CTRL_X, 0.8, CTRL_Z), "crane-console-hitbox");
+        this.registerInteractable(consoleHitbox, "crane-console");
 
-        // Three chains of different lengths sit on the ball table.
-        this.ropeTablePosition = v(CRANE_X, 0, RAIL_Z);
-        this.ropeTable = this.#box(3.2, 0.2, 1.8, v(CRANE_X, 0.9, RAIL_Z), steel);
+        // Crane loading station table beneath the crane's left home position
+        this.loadingStationPosition = v(CRANE_HOME_X, 0, RAIL_Z);
+        const loadingTop = this.#box(3.2, 0.2, 1.8, v(CRANE_HOME_X, 0.9, RAIL_Z), steel);
+        delete loadingTop.userData.physics;
         for (const dx of [-1.4, 1.4]) {
             for (const dz of [-0.7, 0.7]) {
-                this.#box(0.18, 0.8, 0.18, v(CRANE_X + dx, 0.4, RAIL_Z + dz), darkSteel);
+                this.#box(0.18, 0.8, 0.18, v(CRANE_HOME_X + dx, 0.4, RAIL_Z + dz), darkSteel);
             }
         }
-        this.ropeChoices = [0, 1, 2].map((i) => {
-            const group = new THREE.Group();
-            group.position.set(CRANE_X + (i - 1) * 1.05, 1, RAIL_Z + 0.66);
-            group.userData.noPlayerCollision = true;
-            const count = 3 + i * 2;
-            for (let j = 0; j < count; j++) {
-                const link = new THREE.Mesh(linkGeometry, chainMaterial);
-                link.position.set((j - (count - 1) / 2) * 0.12, j % 2 ? 0.03 : 0.1, 0);
-                link.rotation.x = j % 2 ? Math.PI / 2 : 0;
-                link.castShadow = true;
-                group.add(link);
-            }
-            this.scene.add(group);
-            return group;
-        });
-        this.scanner = this.#box(1.4, 0.4, 1.4, v(-5.3, 0.2, 3.5), concrete);
+        const cradleRing = new THREE.Mesh(new THREE.TorusGeometry(0.36, 0.04, 10, 24), darkSteel);
+        cradleRing.rotation.x = Math.PI / 2;
+        cradleRing.position.set(CRANE_HOME_X, 1.02, RAIL_Z);
+        cradleRing.userData.noPlayerCollision = true;
+        this.scene.add(cradleRing);
 
-        // Materials table.
-        const TABLE_X = 5, TABLE_Z = 3.5;
-        this.#box(5, 0.2, 2, v(TABLE_X, 1, TABLE_Z), mat(0x7a5230));
-        for (const dx of [-2.3, 2.3]) {
-            for (const dz of [-0.8, 0.8]) {
+        const loadingHitbox = this.#createHitbox(3.3, 1.6, 1.9, v(CRANE_HOME_X, 0.8, RAIL_Z), "loading-station-hitbox");
+        this.registerInteractable(loadingHitbox, "loading-station");
+
+        // Concrete slab with a red reset button to restore broken or tumbled wall chunks
+        this.scanner = this.#box(1.4, 0.4, 1.4, v(RESET_X, 0.2, RESET_Z), concrete);
+        delete this.scanner.userData.physics;
+        const buttonBase = new THREE.Mesh(new THREE.CylinderGeometry(0.38, 0.42, 0.08, 24), darkSteel);
+        buttonBase.position.set(RESET_X, 0.44, RESET_Z);
+        buttonBase.castShadow = true;
+        buttonBase.userData.noPlayerCollision = true;
+        this.scene.add(buttonBase);
+
+        this.resetButtonMesh = new THREE.Mesh(
+            new THREE.CylinderGeometry(0.28, 0.3, 0.12, 24),
+            mat(0xd93645, { emissive: 0x6b111a, emissiveIntensity: 0.45, roughness: 0.35 }),
+        );
+        this.resetButtonMesh.position.set(RESET_X, 0.51, RESET_Z);
+        this.resetButtonMesh.castShadow = true;
+        this.resetButtonMesh.userData.noPlayerCollision = true;
+        this.scene.add(this.resetButtonMesh);
+
+        const resetHitbox = this.#createHitbox(1.5, 1.0, 1.5, v(RESET_X, 0.5, RESET_Z), "reset-wall-hitbox");
+        this.registerInteractable(resetHitbox, "reset-wall");
+
+        // Wide materials table spacing cubes 2.2 units apart so adjacent interaction zones never overlap
+        this.#box(TABLE_W, 0.2, TABLE_D, v(TABLE_X, 1, TABLE_Z), mat(0x7a5230));
+        for (const dx of [-(TABLE_W / 2 - 0.3), TABLE_W / 2 - 0.3]) {
+            for (const dz of [-(TABLE_D / 2 - 0.2), TABLE_D / 2 - 0.2]) {
                 this.#box(0.2, 1, 0.2, v(TABLE_X + dx, 0.5, TABLE_Z + dz), mat(0x5a3b20));
             }
         }
@@ -165,22 +209,31 @@ class DemolitionLab extends BaseRoom {
         const materialNames = ["Wood", "Steel", "Stone", "Glass"];
         this.materials = [];
         materials.forEach((material, i) => {
-            const x = TABLE_X - 1.8 + i * 1.2;
+            const x = TABLE_X + (i - (materialNames.length - 1) / 2) * MATERIAL_SPACING;
+            const slug = materialNames[i].toLowerCase();
             const cube = this.#box(0.8, 0.8, 0.8, v(x, 1.5, TABLE_Z), material);
             delete cube.userData.physics;
+
+            const hitbox = this.#createHitbox(0.75, 1.6, TABLE_D + 0.4, v(x, 0.8, TABLE_Z), `material-${slug}-hitbox`);
+            this.registerInteractable(hitbox, `material-${slug}`, true);
+
             this.materials.push({
-                name: materialNames[i].toLowerCase(), material, cube,
-                home: cube.position.clone(), heldBy: null,
+                name: slug,
+                material,
+                cube,
+                hitbox,
+                home: cube.position.clone(),
+                heldBy: null,
             });
 
             const labelCanvas = document.createElement("canvas");
             labelCanvas.width = 256;
-            labelCanvas.height = 72;
+            labelCanvas.height = 96;
             const context = labelCanvas.getContext("2d");
             context.fillStyle = "rgba(25, 30, 36, 0.9)";
             context.fillRect(0, 0, labelCanvas.width, labelCanvas.height);
             context.fillStyle = "#ffffff";
-            context.font = "bold 38px sans-serif";
+            context.font = "96px monospace";
             context.textAlign = "center";
             context.textBaseline = "middle";
             context.fillText(materialNames[i], labelCanvas.width / 2, labelCanvas.height / 2);
@@ -197,28 +250,121 @@ class DemolitionLab extends BaseRoom {
         });
     }
 
+    // Builds the flush exit enclosure, the 3-chunk red barrier, and the co-op exit door
     #setUpExit() {
-        // Exit: a raised, open-topped enclosure on the right behind a breakable red wall.
-        const EX_X0 = 6, EX_X1 = ROOM_W / 2, EX_Z0 = BACK_Z, EX_Z1 = -1.5, EX_H = 2.4;
-        const exW = EX_X1 - EX_X0, exD = EX_Z1 - EX_Z0, exCx = (EX_X0 + EX_X1) / 2, exCz = (EX_Z0 + EX_Z1) / 2;
-        this.exitPlatform = this.#box(exW, 0.4, exD, v(exCx, 0.2, exCz), this.createStoneMaterial(exW, exD, "floor"));
-        this.structureWall = this.#box(exW, 1.2, 0.3, v(exCx, 1, EX_Z1), this.createStoneMaterial(exW, 1.2));
-        this.structureWall.userData.demolitionStructure = true;
-        this.redWall = [
-            this.#box(0.3, EX_H, exD, v(EX_X0, EX_H / 2 + 0.4, exCz), mat(0xd9444a, { transparent: true, opacity: 0.85 })),
-            this.#box(0.5, EX_H + 0.2, exD + 0.2, v(EX_X0 - 0.05, EX_H / 2 + 0.4, exCz), mat(0x8c1d22, { transparent: true, opacity: 0.35 })),
-        ];
-        for (const wall of this.redWall) delete wall.userData.physics;
+        const exW = EX_X1 - EX_X0, exD = EX_Z1 - EX_Z0;
+        const exCx = (EX_X0 + EX_X1) / 2, exCz = (EX_Z0 + EX_Z1) / 2;
 
-        const doorX = exCx + 1.5;
-        this.exitDoorPosition = v(doorX, 0.4, EX_Z0 + 0.2);
-        this.exitDoor = addMazeStyleDoor(this.scene, {
-            x: doorX,
-            y: 0.4,
-            z: EX_Z0 + 0.2,
-            width: 1.6,
-            height: 2.2,
+        // Flush floor border marking the exit zone at y = 0 without requiring autostep
+        const exitFloorInlay = new THREE.Mesh(
+            new THREE.PlaneGeometry(exW, exD),
+            this.createStoneMaterial(exW, exD, "floor"),
+        );
+        exitFloorInlay.rotation.x = -Math.PI / 2;
+        exitFloorInlay.position.set(exCx, 0.005, exCz);
+        exitFloorInlay.receiveShadow = true;
+        exitFloorInlay.userData.noPlayerCollision = true;
+        this.scene.add(exitFloorInlay);
+
+        // Solid south enclosure wall forcing players to breach the red wall at EX_X0
+        this.structureWall = this.#box(exW, 1.6, 0.3, v(exCx, 0.8, EX_Z1), this.createStoneMaterial(exW, 1.6));
+        this.structureWall.userData.demolitionStructure = true;
+
+        // Three stacked red wall chunks (bottom, middle, top) with visible horizontal seam strips
+        const wallMat = mat(0xd9444a);
+        const seamMat = mat(0x520d11);
+
+        this.wallChunks = WALL_CHUNK_NAMES.map((name, index) => {
+            const homeY = (index + 0.5) * WALL_CHUNK_H;
+            const group = new THREE.Group();
+            group.position.set(EX_X0, homeY, exCz);
+
+            const body = new THREE.Mesh(new THREE.BoxGeometry(0.36, WALL_CHUNK_H - 0.03, exD), wallMat);
+            body.castShadow = true;
+            body.receiveShadow = true;
+            group.add(body);
+
+            if (index > 0) {
+                const seam = new THREE.Mesh(new THREE.BoxGeometry(0.4, 0.04, exD + 0.04), seamMat);
+                seam.position.y = -WALL_CHUNK_H / 2;
+                group.add(seam);
+            }
+
+            this.scene.add(group);
+            const hitbox = this.addStaticBoxCollider(
+                0.4,
+                WALL_CHUNK_H,
+                exD,
+                v(EX_X0, homeY, exCz),
+                0,
+                `wall-chunk-${name}`,
+            );
+
+            return {
+                name,
+                index,
+                group,
+                hitbox,
+                homePos: v(EX_X0, homeY, exCz),
+                intact: true,
+                tumbled: false,
+            };
         });
+
+        // Flush exit doorway, interactable backing collider, and rear exit lane guides
+        const doorX = exCx + 1.5;
+        const doorZ = EX_Z0 + 0.2;
+        this.exitDoorPosition = v(doorX, 0, doorZ);
+        const doorPanel = addMazeStyleDoor(this.scene, {
+            x: doorX,
+            y: 0,
+            z: doorZ,
+            width: EXIT_DOOR_W,
+            height: EXIT_DOOR_H,
+        });
+
+        const doorBacking = this.#createHitbox(
+            EXIT_DOOR_W,
+            EXIT_DOOR_H,
+            0.4,
+            v(doorX, EXIT_DOOR_H / 2, doorZ),
+            "exit-door-backing",
+        );
+        this.registerInteractable(doorBacking, "door-exit");
+
+        // Side, rear, and floor colliders behind the doorway so players stay inside the exit lane once open
+        this.#plane(EXIT_DOOR_W + 0.6, EXIT_GUIDE_DEPTH, v(doorX, 0, doorZ - EXIT_GUIDE_DEPTH / 2), 0, -Math.PI / 2, this.createStoneMaterial(EXIT_DOOR_W + 0.6, EXIT_GUIDE_DEPTH, "floor"));
+        this.addStaticBoxCollider(0.3, WALL_H, EXIT_GUIDE_DEPTH, v(doorX - EXIT_DOOR_W / 2 - 0.15, WALL_H / 2, doorZ - EXIT_GUIDE_DEPTH / 2));
+        this.addStaticBoxCollider(0.3, WALL_H, EXIT_GUIDE_DEPTH, v(doorX + EXIT_DOOR_W / 2 + 0.15, WALL_H / 2, doorZ - EXIT_GUIDE_DEPTH / 2));
+        this.addStaticBoxCollider(EXIT_DOOR_W, WALL_H, 0.4, v(doorX, WALL_H / 2, doorZ - EXIT_GUIDE_DEPTH));
+
+        this.exitDoor = {
+            x: doorX,
+            z: doorZ,
+            width: EXIT_DOOR_W,
+            height: EXIT_DOOR_H,
+            panel: doorPanel,
+            backing: doorBacking,
+            open: false,
+            closeAtTime: 0,
+            used: false,
+            interactions: {
+                player1: null,
+                player2: null,
+            },
+        };
+    }
+
+    // Creates an invisible box mesh without userData.physics so registerInteractable builds a single collider
+    #createHitbox(w, h, d, pos, name = "") {
+        const mesh = new THREE.Mesh(
+            new THREE.BoxGeometry(w, h, d),
+            new THREE.MeshBasicMaterial({ visible: false }),
+        );
+        mesh.position.copy(pos);
+        if (name) mesh.name = name;
+        this.scene.add(mesh);
+        return mesh;
     }
 
     #plane(w, h, pos, rotY = 0, rotX = 0, material = this.createStoneMaterial(w, h)) {
@@ -228,7 +374,7 @@ class DemolitionLab extends BaseRoom {
         mesh.receiveShadow = true;
         if (rotX === 0) mesh.userData.playerWall = true;
         this.scene.add(mesh);
-        mesh.userData.physics = { mass: 0, restitution: 0 }
+        mesh.userData.physics = { mass: 0, restitution: 0 };
         return mesh;
     }
 
@@ -242,26 +388,29 @@ class DemolitionLab extends BaseRoom {
         return mesh;
     }
 
+    // Spawns Player 1 and Player 2 at floor level near the front of the room
     setUpPlayers() {
-        // TODO need to set up player spawn for this room
         const geometry = new THREE.CapsuleGeometry(0.3, 1, 8, 8);
+        geometry.computeBoundingBox();
+        const spawnHeight = -geometry.boundingBox.min.y + 0.1;
         const materialR = new THREE.MeshStandardMaterial({ color: 0xff0000 });
         const materialB = new THREE.MeshStandardMaterial({ color: 0x0000ff });
 
         const mesh1 = new THREE.Mesh(geometry, materialR);
         mesh1.castShadow = true;
-        mesh1.position.set(-5, 0.7, 7);
+        mesh1.position.set(-5, spawnHeight, 7);
         this.scene.add(mesh1);
 
         const mesh2 = new THREE.Mesh(geometry, materialB);
         mesh2.castShadow = true;
-        mesh2.position.set(5, 0.7, 7);
+        mesh2.position.set(5, spawnHeight, 7);
         this.scene.add(mesh2);
-        
+
         this.setPlayer1(Player.withModel(mesh1, "player1", 0xd93645));
         this.setPlayer2(Player.withModel(mesh2, "player2", 0x287bd1));
     }
 
+    // Attaches Rapier physics, character controller, wall chunk colliders, and queued interactables
     enablePhysics(physicsEngine) {
         this.physicsEngine = physicsEngine;
         this.physicsEngine.addScene(this.scene);
@@ -272,11 +421,26 @@ class DemolitionLab extends BaseRoom {
         this.controller = new PlayerController(this.physicsEngine);
         this.controller.acticateImpulsesToDynamicBodies(3);
 
-        // Make all intercatble objects that were waiting on the physics engine interactable
+        // Initialize all interactables queued during build()
         this.initInteractables();
     }
 
-    animate(time, { delta = 0 } = {}) {}
+    animate(elapsedTime, deltaTime, inputs) {
+        // Temporary debug wireframe in animate() — shows all active Rapier colliders in this.world
+        if (this.physicsEngine?.world) {
+            if (!this.debugLines) {
+                this.debugLines = new THREE.LineSegments(
+                    new THREE.BufferGeometry(),
+                    new THREE.LineBasicMaterial({ vertexColors: true })
+                );
+                this.scene.add(this.debugLines);
+            }
+
+            const { vertices, colors } = this.physicsEngine.world.debugRender();
+            this.debugLines.geometry.setAttribute("position", new THREE.BufferAttribute(vertices, 3));
+            this.debugLines.geometry.setAttribute("color", new THREE.BufferAttribute(colors, 4));
+        }
+    }
 }
 
 export default DemolitionLab;
