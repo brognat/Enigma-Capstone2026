@@ -24,6 +24,10 @@ const WORKBENCH_Z = BACK_Z + 1.2;
 const RAFT_SIZE = 2.7;
 const RAFT_CELL_STEP = 0.9;
 const DOCK1_RAFT_POS = new THREE.Vector3(-16.3, 0.16, -6.55);
+const DOCK1_END_RAFT_POS = new THREE.Vector3(16.3, 0.16, -4.4);
+const DOCK2_START_RAFT_POS = new THREE.Vector3(16.3, 0.16, 4.4);
+const ROLLER_LANE_X = 16.3;
+const ROLLER_SLOT_Z = [-1.85, -1.11, -0.37, 0.37, 1.11, 1.85];
 const MATERIAL_KEYS = ["planks", "foam", "straw", "metal"];
 
 const MATERIAL_STATS = {
@@ -43,7 +47,7 @@ for (let row = -1; row <= 1; row++) {
 const v = (x, y, z) => new THREE.Vector3(x, y, z);
 
 class RiverCrossing extends BaseRoom {
-  // Initializes room state, material carrying, workbench slots, artifact, raft, and builds the 3D scene
+  // Initializes room state, material/log carrying, workbench slots, artifact, raft, and builds the 3D scene
   constructor(canvasWidth, canvasHeight, timeLimitMinutes = -1) {
     super(canvasWidth, canvasHeight);
     this.streams = [];
@@ -52,11 +56,21 @@ class RiverCrossing extends BaseRoom {
     this.streamBlockers = { upper: null, lower: null };
     this.materialPiles = [];
     this.logEntries = [];
+    this.logsGroup = null;
+    this.rollerPreviews = null;
 
     this.heldMaterials = { player1: null, player2: null };
+    this.heldLogs = { player1: null, player2: null };
     this.carriedMeshes = { player1: null, player2: null };
     this.workbenchState = { flotation: null, base: null };
     this.workbenchAssembly = null;
+
+    this.portageState = {
+      logsPlaced: 0,
+      completed: false,
+      rolling: false,
+      progress: 0,
+    };
 
     this.artifactState = {
       holder: null, // "player1" | "player2" | null
@@ -71,7 +85,7 @@ class RiverCrossing extends BaseRoom {
     this.raftState = {
       built: false,
       hasParts: false,
-      phase: "unbuilt", // "unbuilt" | "docked" | "crossing" | "middle-island"
+      phase: "unbuilt", // "unbuilt" | "docked" | "crossing" | "middle-island" | "portaging" | "south-bank"
       flotation: null,
       base: null,
       dockSlug: null,
@@ -390,7 +404,7 @@ class RiverCrossing extends BaseRoom {
         this.scene.add(group);
 
         this.addStaticBoxCollider(2.4, 0.9, 1.35, v(dockX, 0.45, dockZ), 0, `${slug}-collider`);
-        const sensor = this.#createHitbox(3.2, 1.6, 2.5, v(dockX, 0.8, dockZ + bank * 0.45), `${slug}-sensor`);
+        const sensor = this.#createHitbox(2.6, 1.6, 1.8, v(dockX, 0.8, dockZ + bank * 0.25), `${slug}-sensor`);
         this.registerInteractable(sensor, slug, true);
 
         this.docks[slug] = { slug, x: dockX, z: dockZ, bank, streamZ, group, sensor };
@@ -398,7 +412,7 @@ class RiverCrossing extends BaseRoom {
     }
   }
 
-  // Builds spaced material piles, two-zone workbench + previews, watermills, logs, and pedestals
+  // Builds spaced material piles, two-zone workbench + previews, watermills, logs + roller track, and pedestals
   #buildChallengeObjects() {
     const wood = new THREE.MeshStandardMaterial({ color: 0xb47c43, roughness: 0.9 });
     const bark = new THREE.MeshStandardMaterial({ color: 0x684329, roughness: 1 });
@@ -438,6 +452,7 @@ class RiverCrossing extends BaseRoom {
 
     // Middle-island logs (6 scattered logs collected and placed into the east-side roller track)
     const logs = group("raft-material-logs", 0, 0);
+    this.logsGroup = logs;
     const logConfigs = [
       [-11, -1, -0.5],
       [-7, 0.7, 0.6],
@@ -451,7 +466,7 @@ class RiverCrossing extends BaseRoom {
       log.name = `island-log-${index}`;
       log.rotation.set(Math.PI / 2, 0, angle);
 
-      const sensor = this.#createHitbox(1.3, 1.4, 1.3, v(x, 0.7, z), `log-${index}-sensor`);
+      const sensor = this.#createHitbox(1.35, 1.4, 1.35, v(x, 0.7, z), `log-${index}-sensor`);
       this.registerInteractable(sensor, `log-${index}`, true);
 
       return {
@@ -461,12 +476,44 @@ class RiverCrossing extends BaseRoom {
         sensor,
         homePos: v(x, 0.18, z),
         homeRot: new THREE.Euler(Math.PI / 2, 0, angle),
-        state: "scattered",
+        state: "scattered", // "scattered" | "carried" | "placed"
         heldBy: null,
+        slotIndex: -1,
       };
     });
 
-    const rollerZone = this.#createHitbox(2.6, 1.6, 4.4, v(16.3, 0.8, 0), "log-roller-zone-sensor");
+    // East-side overland portage roller lane between River 1 landing dock and River 2 departure dock
+    const rollerTrack = group("log-roller-track", ROLLER_LANE_X, 0);
+    for (const sideX of [-0.95, 0.95]) {
+      box(rollerTrack, 0.14, 0.08, 4.3, bark, sideX, 0.04, 0);
+    }
+    for (const slotZ of ROLLER_SLOT_Z) {
+      const groove = new THREE.Mesh(
+        new THREE.PlaneGeometry(1.72, 0.28),
+        new THREE.MeshBasicMaterial({ color: 0x3b2c1d, transparent: true, opacity: 0.45, depthWrite: false }),
+      );
+      groove.rotation.x = -Math.PI / 2;
+      groove.position.set(0, 0.015, slotZ);
+      rollerTrack.add(groove);
+    }
+
+    const createRollerPreview = (colorHex) => {
+      const preview = new THREE.Mesh(
+        new THREE.CylinderGeometry(0.18, 0.18, 1.75, 14),
+        new THREE.MeshBasicMaterial({ color: colorHex, transparent: true, opacity: 0.42, depthWrite: false }),
+      );
+      preview.rotation.z = Math.PI / 2;
+      preview.position.set(ROLLER_LANE_X, 0.18, ROLLER_SLOT_Z[0]);
+      preview.visible = false;
+      this.scene.add(preview);
+      return preview;
+    };
+    this.rollerPreviews = {
+      player1: createRollerPreview(0xff4d5e),
+      player2: createRollerPreview(0x4da6ff),
+    };
+
+    const rollerZone = this.#createHitbox(2.8, 1.6, 4.6, v(ROLLER_LANE_X, 0.8, 0), "log-roller-zone-sensor");
     this.registerInteractable(rollerZone, "log-roller-zone", true);
 
     // North-bank spaced material piles: Planks, Foam, Straw, Metal
@@ -768,9 +815,143 @@ class RiverCrossing extends BaseRoom {
     this.carriedMeshes[playerName] = swatch;
   }
 
-  // Returns true if a player has completely empty hands (no material swatch and not carrying the artifact)
+  // Returns true if a player has completely empty hands (no material, no log, and not carrying the artifact)
   #hasEmptyHands(playerName) {
-    return !this.heldMaterials[playerName] && this.artifactState.holder !== playerName;
+    return (
+      !this.heldMaterials[playerName] &&
+      !this.heldLogs[playerName] &&
+      this.artifactState.holder !== playerName
+    );
+  }
+
+  // Picks up a scattered middle-island log into a player's hands
+  #pickupIslandLog(playerName, logEntry) {
+    const player = playerName === "player1" ? this.player1 : this.player2;
+    if (!player || !logEntry || logEntry.state !== "scattered") return false;
+
+    this.heldLogs[playerName] = logEntry;
+    logEntry.state = "carried";
+    logEntry.heldBy = playerName;
+    logEntry.sensor.position.y = -20;
+    logEntry.mesh.position.set(0, 0.16, 0.52);
+    logEntry.mesh.rotation.set(0, 0, Math.PI / 2);
+    player.mesh.add(logEntry.mesh);
+    return true;
+  }
+
+  // Drops a carried log onto the middle island at the player's current position
+  #dropIslandLog(playerName) {
+    const player = playerName === "player1" ? this.player1 : this.player2;
+    const logEntry = this.heldLogs[playerName];
+    if (!player || !logEntry || !this.logsGroup) return false;
+
+    const dropX = THREE.MathUtils.clamp(player.mesh.position.x, -14.5, 14.5);
+    const dropZ = THREE.MathUtils.clamp(player.mesh.position.z, -2.1, 2.1);
+
+    this.heldLogs[playerName] = null;
+    logEntry.state = "scattered";
+    logEntry.heldBy = null;
+    logEntry.mesh.position.set(dropX, 0.18, dropZ);
+    logEntry.mesh.rotation.copy(logEntry.homeRot);
+    logEntry.sensor.position.set(dropX, 0.7, dropZ);
+    this.logsGroup.add(logEntry.mesh);
+    return true;
+  }
+
+  // Places a carried log into the next open slot of the east-side portage roller track
+  #placeLogInRollerTrack(playerName) {
+    const logEntry = this.heldLogs[playerName];
+    if (!logEntry || !this.logsGroup) return false;
+
+    const slotIndex = this.portageState.logsPlaced;
+    if (slotIndex >= ROLLER_SLOT_Z.length) return false;
+
+    const slotZ = ROLLER_SLOT_Z[slotIndex];
+    this.heldLogs[playerName] = null;
+    logEntry.state = "placed";
+    logEntry.heldBy = null;
+    logEntry.slotIndex = slotIndex;
+    logEntry.sensor.position.y = -20;
+    logEntry.mesh.position.set(ROLLER_LANE_X, 0.17, slotZ);
+    logEntry.mesh.rotation.set(0, 0, Math.PI / 2);
+    this.logsGroup.add(logEntry.mesh);
+
+    this.portageState.logsPlaced += 1;
+
+    if (
+      this.portageState.logsPlaced >= ROLLER_SLOT_Z.length &&
+      !this.portageState.completed &&
+      this.raftState.phase === "middle-island"
+    ) {
+      this.#startRaftPortage();
+    }
+    return true;
+  }
+
+  // Starts rolling the raft across the 6 placed logs from dock-river1-end to dock-river2-start
+  #startRaftPortage() {
+    if (this.portageState.completed || this.portageState.rolling) return;
+    this.portageState.rolling = true;
+    this.portageState.progress = 0;
+    this.raftState.phase = "portaging";
+
+    // Nudge any players standing directly inside the roller lane to the west side so they don't clip
+    for (const [offsetIndex, player] of [this.player1, this.player2].entries()) {
+      if (!player) continue;
+      if (player.mesh.position.x > 14.4 && Math.abs(player.mesh.position.z) < 3.4) {
+        this.#teleportPlayer(player, 14.1, 0.7, offsetIndex === 0 ? -1.0 : 1.0);
+      }
+    }
+  }
+
+  // Updates the pulsing Red/Blue ghost log previews when a player carrying a log stands in log-roller-zone
+  #updateRollerPreviews() {
+    if (!this.rollerPreviews) return;
+    const pulse = 0.28 + 0.14 * Math.sin(this.elapsedTime * 5);
+    const nextSlot = this.portageState.logsPlaced;
+    const hasOpenSlot = nextSlot < ROLLER_SLOT_Z.length;
+
+    for (const [playerName, player] of [["player1", this.player1], ["player2", this.player2]]) {
+      const preview = this.rollerPreviews[playerName];
+      const show =
+        hasOpenSlot &&
+        Boolean(this.heldLogs[playerName]) &&
+        Boolean(player && player.getInRange().includes("log-roller-zone"));
+      preview.visible = show;
+      if (show) {
+        preview.position.set(ROLLER_LANE_X, 0.18, ROLLER_SLOT_Z[nextSlot]);
+        preview.material.opacity = pulse;
+      }
+    }
+  }
+
+  // Animates the raft rolling south over the 6 logs from River 1 landing to River 2 departure dock
+  #updateRaftPortage(dt) {
+    if (!this.portageState.rolling || !this.raftState.group) return;
+
+    this.portageState.progress = Math.min(1, this.portageState.progress + dt * 0.48);
+    const t = this.portageState.progress;
+    const eased = t * t * (3 - 2 * t);
+
+    this.raftState.pos.lerpVectors(DOCK1_END_RAFT_POS, DOCK2_START_RAFT_POS, eased);
+    this.raftState.pos.y = 0.34 + 0.02 * Math.sin(t * Math.PI * 10);
+    this.raftState.group.position.copy(this.raftState.pos);
+
+    for (const entry of this.logEntries) {
+      if (entry.state === "placed") {
+        entry.mesh.rotation.x += dt * 4.5;
+      }
+    }
+
+    if (this.portageState.progress >= 1) {
+      this.portageState.rolling = false;
+      this.portageState.completed = true;
+      this.raftState.phase = "docked";
+      this.raftState.dockSlug = "dock-river2-start";
+      this.raftState.streamIndex = 1;
+      this.raftState.pos.copy(DOCK2_START_RAFT_POS);
+      this.raftState.group.position.copy(DOCK2_START_RAFT_POS);
+    }
   }
 
   // Attaches the ruby artifact to a player's hands
@@ -826,6 +1007,30 @@ class RiverCrossing extends BaseRoom {
     raftGroup.add(jewel);
   }
 
+  // Places the ruby artifact onto the south-bank destination pedestal and triggers the UFO escape
+  #deliverArtifactToDestination() {
+    const jewel = this.sourceGemLamp?.jewel;
+    const dest = this.destinationPedestal;
+    if (!jewel || !dest) return false;
+
+    this.artifactState.holder = null;
+    this.artifactState.onRaft = false;
+    this.artifactState.delivered = true;
+    this.artifactState.cell = null;
+
+    jewel.scale.set(1, 1.25, 1);
+    jewel.position.set(0, 2.1, 0);
+    dest.group.add(jewel);
+
+    dest.indicator.material.color.setHex(0xc50920);
+    dest.indicator.material.emissiveIntensity = 1.6;
+    dest.light.intensity = 2.5;
+
+    this.completed = true;
+    this.startEscape();
+    return true;
+  }
+
   // Computes the next solo-player gem adjustment on the raft: move to next cell or pick up on full cycle
   #getNextSoloGemAction() {
     const currentIdx = this.artifactState.currentCellIndex;
@@ -848,15 +1053,26 @@ class RiverCrossing extends BaseRoom {
     return { type: "pickup", cell: this.artifactState.cell };
   }
 
-  // Counts how many players are currently at the active dock (in sensor range or already boarded)
+  // Verifies the player is both inside the dock sensor and physically within the dock's active bounds
+  #isPlayerAtDock(player, dockSlug) {
+    if (!player || !dockSlug) return false;
+    if (!player.getInRange().includes(dockSlug)) return false;
+    const dock = this.docks?.[dockSlug];
+    if (!dock) return false;
+    const dx = Math.abs(player.mesh.position.x - dock.x);
+    const dz = Math.abs(player.mesh.position.z - (dock.z + dock.bank * 0.25));
+    return dx <= 1.35 && dz <= 0.95;
+  }
+
+  // Counts how many players are currently at the active dock (standing on the dock or already boarded)
   #getDockPresence(dockSlug) {
     const p1Ready = Boolean(
       this.raftState.boarded.player1 ||
-      (this.player1 && this.player1.getInRange().includes(dockSlug)),
+      this.#isPlayerAtDock(this.player1, dockSlug),
     );
     const p2Ready = Boolean(
       this.raftState.boarded.player2 ||
-      (this.player2 && this.player2.getInRange().includes(dockSlug)),
+      this.#isPlayerAtDock(this.player2, dockSlug),
     );
     return {
       p1Ready,
@@ -918,7 +1134,7 @@ class RiverCrossing extends BaseRoom {
     const pulse = 0.24 + 0.14 * Math.sin(this.elapsedTime * 5);
     const canModifyWorkbench =
       (this.raftState.phase === "unbuilt" || this.raftState.phase === "docked") &&
-      !this.artifactState.onRaft;
+      this.raftState.streamIndex === 0;
 
     for (const [playerName, player] of [["player1", this.player1], ["player2", this.player2]]) {
       const target = canModifyWorkbench ? this.#getWorkbenchTarget(player) : null;
@@ -1044,11 +1260,16 @@ class RiverCrossing extends BaseRoom {
     return raft;
   }
 
-  // Spawns, live-updates, or removes the raft at Dock 1 as soon as at least one workbench part is installed
+  // Spawns, live-updates, or removes the raft at Dock 1 while preserving any artifact already placed aboard
   #syncRaftWithWorkbench() {
     if (this.raftState.phase !== "unbuilt" && this.raftState.dockSlug !== "dock-river1-start") {
       return;
     }
+
+    const hadArtifactOnRaft = this.artifactState.onRaft;
+    const savedCell = this.artifactState.cell ? { ...this.artifactState.cell } : null;
+    const savedOriginIdx = this.artifactState.originCellIndex;
+    const savedCurrentIdx = this.artifactState.currentCellIndex;
 
     const { flotation, base } = this.workbenchState;
     if (this.raftState.group) {
@@ -1058,6 +1279,9 @@ class RiverCrossing extends BaseRoom {
     }
 
     if (!flotation && !base) {
+      if (hadArtifactOnRaft) {
+        this.#returnArtifactToPedestal();
+      }
       this.raftState.built = false;
       this.raftState.hasParts = false;
       this.raftState.phase = "unbuilt";
@@ -1080,6 +1304,12 @@ class RiverCrossing extends BaseRoom {
     this.raftState.dockSlug = "dock-river1-start";
     this.raftState.streamIndex = 0;
     this.raftState.group = raftGroup;
+
+    if (hadArtifactOnRaft && savedCell) {
+      this.#placeArtifactOnRaft(savedCell, false);
+      this.artifactState.originCellIndex = savedOriginIdx;
+      this.artifactState.currentCellIndex = savedCurrentIdx;
+    }
   }
 
   // Returns true if the given (row, col) cell on the 3x3 raft is occupied by the artifact or a boarded player
@@ -1124,7 +1354,7 @@ class RiverCrossing extends BaseRoom {
     return bestCell;
   }
 
-  // Updates the 3x3 cell target highlight pads for solo gem cycling/pickup vs. 2-player boarding
+  // Updates the 3x3 cell target highlight pads for docked cycling/boarding and south-bank gem pickup
   #updateRaftCellPreviews() {
     const highlights = this.raftState.cellHighlights;
     if (!highlights) return;
@@ -1132,9 +1362,24 @@ class RiverCrossing extends BaseRoom {
       pad.visible = false;
     }
 
-    if (this.raftState.phase !== "docked" || !this.raftState.built) return;
+    if (!this.raftState.built || !this.raftState.dockSlug) return;
     const dockSlug = this.raftState.dockSlug;
-    if (!dockSlug) return;
+
+    // On the south bank after River 2, highlight the gem's cell in gold so players know they can pick it up
+    if (this.raftState.phase === "south-bank" && this.artifactState.onRaft && this.artifactState.cell) {
+      for (const [playerName, player] of [["player1", this.player1], ["player2", this.player2]]) {
+        if (player && this.#hasEmptyHands(playerName) && this.#isPlayerAtDock(player, dockSlug)) {
+          const pad = highlights[`${this.artifactState.cell.row},${this.artifactState.cell.col}`];
+          if (pad) {
+            pad.material.color.setHex(0xffd24d);
+            pad.visible = true;
+          }
+        }
+      }
+      return;
+    }
+
+    if (this.raftState.phase !== "docked") return;
 
     const { count: dockPlayerCount } = this.#getDockPresence(dockSlug);
 
@@ -1143,7 +1388,7 @@ class RiverCrossing extends BaseRoom {
       ["player2", this.player2, 0x4da6ff],
     ]) {
       if (!player || this.raftState.boarded[playerName]) continue;
-      if (!player.getInRange().includes(dockSlug)) continue;
+      if (!this.#isPlayerAtDock(player, dockSlug)) continue;
 
       if (this.artifactState.holder === playerName) {
         const targetCell = this.#findNearestFreeRaftCell(player);
@@ -1387,7 +1632,7 @@ class RiverCrossing extends BaseRoom {
     }
   }
 
-  // Docks the raft on the far shore and disembarks both players safely onto the bank
+  // Docks the raft on the far shore, disembarks both players, and triggers portage if all 6 logs are ready
   #arriveAtDestinationDock(endDockSlug) {
     const endDock = this.docks[endDockSlug];
     if (!endDock || !this.raftState.group) return;
@@ -1403,12 +1648,19 @@ class RiverCrossing extends BaseRoom {
 
     this.#disembarkPlayerToDock("player1", endDockSlug);
     this.#disembarkPlayerToDock("player2", endDockSlug);
+
+    if (
+      this.raftState.phase === "middle-island" &&
+      this.portageState.logsPlaced >= ROLLER_SLOT_Z.length &&
+      !this.portageState.completed
+    ) {
+      this.#startRaftPortage();
+    }
   }
 
-  // Resets the raft back to its departure dock and returns players + artifact safely after a capsize or miss
+  // Resets the raft back to its departure dock and returns players safely after a capsize or miss
   #resetFailedCrossing() {
     this.#restoreStreamBlocker(this.raftState.streamIndex);
-    this.#returnArtifactToPedestal();
 
     this.raftState.boarded.player1 = null;
     this.raftState.boarded.player2 = null;
@@ -1417,6 +1669,7 @@ class RiverCrossing extends BaseRoom {
     this.raftState.sinkProgress = 0;
 
     if (this.raftState.streamIndex === 0) {
+      this.#returnArtifactToPedestal();
       this.raftState.phase = "docked";
       this.raftState.dockSlug = "dock-river1-start";
       this.raftState.pos.copy(DOCK1_RAFT_POS);
@@ -1426,6 +1679,18 @@ class RiverCrossing extends BaseRoom {
       }
       this.#teleportPlayer(this.player1, -5, 0.7, -10);
       this.#teleportPlayer(this.player2, 5, 0.7, -10);
+    } else {
+      // Keep the artifact on the raft at dock-river2-start so players don't have to re-cross River 1
+      this.#placeArtifactOnRaft({ row: 0, col: 0 }, true);
+      this.raftState.phase = "docked";
+      this.raftState.dockSlug = "dock-river2-start";
+      this.raftState.pos.copy(DOCK2_START_RAFT_POS);
+      if (this.raftState.group) {
+        this.raftState.group.position.copy(DOCK2_START_RAFT_POS);
+        this.raftState.group.rotation.set(0, 0, 0);
+      }
+      this.#teleportPlayer(this.player1, 15.6, 0.7, 1.5);
+      this.#teleportPlayer(this.player2, 17.0, 0.7, 1.5);
     }
   }
 
@@ -1573,7 +1838,7 @@ class RiverCrossing extends BaseRoom {
     return null;
   }
 
-  // Handles material piles, two-zone workbench, artifact pedestal, solo gem cycling/pickup, and 2-player boarding
+  // Handles north-bank crafting, artifact pickup/delivery, raft gem cycling/boarding, and middle-island logs
   interact(playerName, actionType) {
     const isValidAction =
       (playerName === "player1" && actionType === 0) ||
@@ -1593,7 +1858,44 @@ class RiverCrossing extends BaseRoom {
       return null;
     }
 
-    // 1. Source jewel pedestal: pick up artifact with empty hands, or return it if holding it
+    // 1. South-bank destination pedestal: deliver ruby artifact and trigger UFO escape
+    if (inRange.includes("destination-pedestal") && this.artifactState.holder === playerName) {
+      this.#deliverArtifactToDestination();
+      return null;
+    }
+
+    // 2. South-bank dock after River 2: pick up the ruby artifact off the raft
+    if (
+      this.raftState.phase === "south-bank" &&
+      this.raftState.dockSlug &&
+      this.#isPlayerAtDock(player, this.raftState.dockSlug) &&
+      this.artifactState.onRaft &&
+      this.#hasEmptyHands(playerName)
+    ) {
+      this.#attachArtifactToPlayer(playerName);
+      return null;
+    }
+
+    // 3. Middle-island log collection and east-side roller track placement
+    if (this.heldLogs[playerName]) {
+      if (inRange.includes("log-roller-zone")) {
+        this.#placeLogInRollerTrack(playerName);
+      } else {
+        this.#dropIslandLog(playerName);
+      }
+      return null;
+    }
+
+    if (this.#hasEmptyHands(playerName)) {
+      for (const entry of this.logEntries) {
+        if (entry.state === "scattered" && inRange.includes(entry.slug)) {
+          this.#pickupIslandLog(playerName, entry);
+          return null;
+        }
+      }
+    }
+
+    // 4. Source jewel pedestal: pick up artifact with empty hands, or return it if holding it
     if (inRange.includes("jewel-pedestal")) {
       if (this.artifactState.holder === playerName) {
         this.#returnArtifactToPedestal();
@@ -1610,15 +1912,15 @@ class RiverCrossing extends BaseRoom {
       }
     }
 
-    // 2. Docked raft interaction:
+    // 5. Docked raft interaction (only while physically standing at the active dock):
     //    - Holding gem -> lock gem onto raft
-    //    - Gem on raft + 1 player in range -> cycle gem through 3x3 cells, then pick up
-    //    - Gem on raft + 2 players in range -> jump player on board
+    //    - Gem on raft + 1 player at dock -> cycle gem through 3x3 cells, then pick up
+    //    - Gem on raft + 2 players at dock -> jump player on board
     if (
       this.raftState.phase === "docked" &&
       this.raftState.built &&
       this.raftState.dockSlug &&
-      inRange.includes(this.raftState.dockSlug)
+      this.#isPlayerAtDock(player, this.raftState.dockSlug)
     ) {
       if (this.artifactState.holder === playerName) {
         const targetCell = this.#findNearestFreeRaftCell(player);
@@ -1644,8 +1946,8 @@ class RiverCrossing extends BaseRoom {
       }
     }
 
-    // 3. North-bank material piles (only when not holding the ruby artifact)
-    if (this.artifactState.holder !== playerName) {
+    // 6. North-bank material piles (only when not holding the ruby artifact or a log)
+    if (this.artifactState.holder !== playerName && !this.heldLogs[playerName]) {
       for (const key of MATERIAL_KEYS) {
         if (inRange.includes(`material-${key}`)) {
           const currentlyHeld = this.heldMaterials[playerName];
@@ -1655,12 +1957,12 @@ class RiverCrossing extends BaseRoom {
       }
     }
 
-    // 4. Two-zone workbench (available while raft is on north bank without the artifact aboard)
+    // 7. Two-zone workbench (available while raft is on the north bank, even if the artifact is on the raft)
     const canModifyWorkbench =
       (this.raftState.phase === "unbuilt" || this.raftState.phase === "docked") &&
-      !this.artifactState.onRaft;
+      this.raftState.streamIndex === 0;
     const wbTarget = canModifyWorkbench ? this.#getWorkbenchTarget(player) : null;
-    if (wbTarget && this.artifactState.holder !== playerName) {
+    if (wbTarget && this.artifactState.holder !== playerName && !this.heldLogs[playerName]) {
       const held = this.heldMaterials[playerName];
       const existing = this.workbenchState[wbTarget];
 
@@ -1676,7 +1978,7 @@ class RiverCrossing extends BaseRoom {
     return null;
   }
 
-  // Updates room timer, previews, raft bobbing/crossing, boarded players, watermills, and river waves
+  // Updates room timer, previews, raft bobbing/crossing/portage, boarded players, watermills, and river waves
   animate(elapsedTime = 0, deltaTime = 0.016) {
     this.elapsedTime = elapsedTime;
 
@@ -1686,6 +1988,7 @@ class RiverCrossing extends BaseRoom {
     const dt = Math.min(Math.max(deltaTime, 0), 0.05);
     this.updateSourceGemLamp();
     this.#updateWorkbenchPreviews();
+    this.#updateRollerPreviews();
     this.#updateRaftCellPreviews();
     this.escapeSequence?.update(dt);
     this.waterElapsed += dt;
@@ -1693,6 +1996,8 @@ class RiverCrossing extends BaseRoom {
     if (this.raftState.phase === "crossing") {
       this.#updateBoardedPlayers(dt);
       this.#updateRaftCrossing(dt);
+    } else if (this.raftState.phase === "portaging") {
+      this.#updateRaftPortage(dt);
     } else if (this.raftState.hasParts && this.raftState.group) {
       this.#updateBoardedPlayers(dt);
       this.raftState.pos.y = DOCK1_RAFT_POS.y + 0.03 * Math.sin(this.waterElapsed * 2.6);
